@@ -94,7 +94,28 @@ jobs:
 
           print("MyakoGram configuration generated")
           PY
+      - name: Prepare unsigned build
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
 
+          path = Path("build-system/bazel-rules/rules_apple/apple/internal/ios_rules.bzl")
+          text = path.read_text()
+
+          old = """    if platform_prerequisites.platform.is_device:
+                  processor_partials.append(
+                      partials.provisioning_profile_partial("""
+          new = old.replace(
+              "if platform_prerequisites.platform.is_device:",
+              "if platform_prerequisites.platform.is_device and provisioning_profile:"
+          )
+
+          if old not in text:
+              raise SystemExit("Unable to apply provisioning patch")
+
+          path.write_text(text.replace(old, new, 1))
+          print("Provisioning patch applied")
+          PY
       - name: Build IPA
         run: |
           build-input/bazel build Telegram/Telegram \
@@ -104,7 +125,9 @@ jobs:
             --ios_multi_cpus=arm64 \
             --watchos_cpus=arm64_32 \
             --//Telegram:disableExtensions \
-            --//Telegram:disableProvisioningProfiles \
+                        --//Telegram:disableProvisioningProfiles \
+            --features=disable_legacy_signing \
+            --jobs=3 \
             --jobs=3 \
             --@build_bazel_rules_swift//swift:copt="-j" \
             --@build_bazel_rules_swift//swift:copt="3"
