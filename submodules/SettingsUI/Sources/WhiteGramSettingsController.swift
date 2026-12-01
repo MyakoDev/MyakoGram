@@ -231,7 +231,7 @@ public func whiteGramSettingsController(context: AccountContext) -> ViewControll
     |> map { presentationData -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let controllerState = ItemListControllerState(
             presentationData: ItemListPresentationData(presentationData),
-            title: .text("WhiteGram"),
+            title: .text("MyakoGram"),
             leftNavigationButton: nil,
             rightNavigationButton: nil,
             backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back),

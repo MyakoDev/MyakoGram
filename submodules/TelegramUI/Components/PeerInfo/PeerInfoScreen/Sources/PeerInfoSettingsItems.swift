@@ -170,7 +170,7 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
         items[.proxy]!.append(PeerInfoScreenDisclosureItem(id: 0, label: .text(proxyType), text: connectionTitle, icon: PresentationResourcesSettings.proxy, action: {
             interaction.openSettings(.proxy)
         }))
-        items[.proxy]!.append(PeerInfoScreenDisclosureItem(id: 1, text: "WhiteGram", icon: PresentationResourcesSettings.whiteGram, action: {
+        items[.proxy]!.append(PeerInfoScreenDisclosureItem(id: 1, text: "MyakoGram", icon: PresentationResourcesSettings.whiteGram, action: {
             interaction.openSettings(.whiteGram)
         }))
     }
