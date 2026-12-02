@@ -2,6 +2,11 @@ name: Build MyakoGram
 
 on:
   workflow_dispatch:
+    inputs:
+      use_bazel_cache:
+        description: Reuse the public Bazel cache (disable for a clean build)
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -32,68 +37,39 @@ jobs:
           chmod +x build-input/bazel
           build-input/bazel --version
 
-      - name: Configure MyakoGram
+      - name: Validate API credentials
         env:
           API_ID: ${{ secrets.TELEGRAM_API_ID }}
           API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: python3 .github/scripts/configure-build.py validate
+
+      - name: Prepare public cache key
+        if: ${{ inputs.use_bazel_cache }}
+        id: cache-key
         run: |
-          python3 <<'PY'
-          import os
-          import json
-          from pathlib import Path
+          toolchain="$(
+            {
+              sw_vers -buildVersion
+              xcodebuild -version
+              printf '%s\n' "${ImageOS:-}" "${ImageVersion:-}"
+            } | shasum -a 256 | cut -d ' ' -f 1
+          )"
+          echo "prefix=myakogram-public-bazel-v1-${{ runner.os }}-${{ runner.arch }}-${toolchain}-${{ hashFiles('versions.json', '.bazelrc', '.github/scripts/build-ipa.sh', '.github/scripts/configure-build.py', '.github/workflows/build.yml') }}" >> "$GITHUB_OUTPUT"
 
-          api_id = os.environ["API_ID"]
-          api_hash = os.environ["API_HASH"]
+      # Use restore/save separately: no post-job upload may run after secrets
+      # have been written to the build configuration.
+      - name: Restore public Bazel cache
+        if: ${{ inputs.use_bazel_cache }}
+        id: bazel-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/myakogram-public-bazel-cache
+          key: ${{ steps.cache-key.outputs.prefix }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.gitmodules') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ steps.cache-key.outputs.prefix }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.gitmodules') }}-
+            ${{ steps.cache-key.outputs.prefix }}-
 
-          if not api_id.isdigit() or not api_hash:
-              raise SystemExit("Invalid Telegram API credentials")
-
-          root = Path("build-input/configuration-repository")
-          root.mkdir(parents=True, exist_ok=True)
-
-          (root / "MODULE.bazel").write_text(
-              'module(name = "build_configuration")\n'
-          )
-          (root / "WORKSPACE").touch()
-          (root / "BUILD").touch()
-
-          provisioning = root / "provisioning"
-          provisioning.mkdir(exist_ok=True)
-          (provisioning / "BUILD").touch()
-
-          values = {
-              "telegram_bazel_path": str(Path("build-input/bazel").resolve()),
-              "telegram_bundle_id": "com.myakogram.ios",
-              "telegram_api_id": api_id,
-              "telegram_api_hash": api_hash,
-              "telegram_team_id": "",
-              "telegram_app_center_id": "0",
-              "telegram_is_internal_build": "true",
-              "telegram_is_appstore_build": "false",
-              "telegram_appstore_id": "0",
-              "telegram_app_specific_url_scheme": "myakogram",
-              "telegram_premium_iap_product_id": "",
-              "telegram_aps_environment": "development"
-          }
-
-          lines = [
-              f"{key} = {json.dumps(value)}"
-              for key, value in values.items()
-          ]
-
-          lines.extend([
-              "telegram_use_xcode_managed_codesigning = False",
-              "telegram_enable_siri = False",
-              "telegram_enable_icloud = False",
-              "telegram_enable_watch = False"
-          ])
-
-          (root / "variables.bzl").write_text(
-              "\n".join(lines) + "\n"
-          )
-
-          print("MyakoGram configuration generated")
-          PY
       - name: Prepare unsigned build
         run: |
           python3 <<'PY'
@@ -116,21 +92,31 @@ jobs:
           path.write_text(text.replace(old, new, 1))
           print("Provisioning patch applied")
           PY
-      - name: Build IPA
+
+      # This pass uses only public placeholder credentials. The final pass
+      # reuses its local outputs and rebuilds BuildConfig and affected targets.
+      - name: Warm public Bazel cache
+        if: ${{ inputs.use_bazel_cache }}
         run: |
-          build-input/bazel build Telegram/Telegram \
-            --verbose_failures \
-            --define=buildNumber=1 \
-            -c opt \
-            --ios_multi_cpus=arm64 \
-            --watchos_cpus=arm64_32 \
-            --//Telegram:disableExtensions \
-                        --//Telegram:disableProvisioningProfiles \
-            --features=disable_legacy_signing \
-            --jobs=3 \
-            --jobs=3 \
-            --@build_bazel_rules_swift//swift:copt="-j" \
-            --@build_bazel_rules_swift//swift:copt="3"
+          bash .github/scripts/build-ipa.sh public
+          du -sh "$RUNNER_TEMP/myakogram-public-bazel-cache"
+
+      - name: Save public Bazel cache before loading secrets
+        if: ${{ inputs.use_bazel_cache && steps.bazel-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/myakogram-public-bazel-cache
+          key: ${{ steps.cache-key.outputs.prefix }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.gitmodules') }}-${{ github.sha }}
+
+      - name: Configure MyakoGram
+        env:
+          API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: python3 .github/scripts/configure-build.py private
+
+      - name: Build IPA
+        run: bash .github/scripts/build-ipa.sh private
 
       - name: Prepare IPA
         run: |
