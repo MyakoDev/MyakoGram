@@ -20,6 +20,11 @@ case "${1:-}" in
 esac
 
 # Keep both passes identical apart from cache access and API credentials.
+metrics_root="${RUNNER_TEMP}/myakogram-build-metrics/$1"
+mkdir -p "$metrics_root"
+echo "Bazel jobs: ${BAZEL_JOBS:-2}; Swift jobs: ${SWIFT_JOBS:-2}; disk cache enabled: $([[ -n "$disk_cache" ]] && echo yes || echo no)"
+started=$SECONDS
+set +e
 build-input/bazel build Telegram/Telegram \
   --verbose_failures \
   --define=buildNumber=1 \
@@ -29,9 +34,18 @@ build-input/bazel build Telegram/Telegram \
   --//Telegram:disableExtensions \
   --//Telegram:disableProvisioningProfiles \
   --features=disable_legacy_signing \
-  --jobs=3 \
+  --jobs="${BAZEL_JOBS:-2}" \
   --@build_bazel_rules_swift//swift:copt="-j" \
-  --@build_bazel_rules_swift//swift:copt="3" \
+  --@build_bazel_rules_swift//swift:copt="${SWIFT_JOBS:-2}" \
+  --features=-swift.index_while_building \
+  --features=-swift.use_global_index_store \
+  --stats_summary \
+  --build_event_json_file="$metrics_root/events.jsonl" \
+  --profile="$metrics_root/profile.json.gz" \
   --repository_cache="$cache_root/repository" \
   --disk_cache="$disk_cache" \
   --remote_cache=
+build_status=$?
+set -e
+printf '%s\n' "$((SECONDS - started))" > "$metrics_root/elapsed-seconds.txt"
+exit "$build_status"

@@ -43,18 +43,30 @@ jobs:
           API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
         run: python3 .github/scripts/configure-build.py validate
 
+      - name: Check message formatting
+        run: python3 -m unittest discover -s .github/scripts -p 'test_text_formatting.py' -v
+
       - name: Prepare public cache key
         if: ${{ inputs.use_bazel_cache }}
         id: cache-key
         run: |
-          toolchain="$(
+          legacy_toolchain="$(
             {
               sw_vers -buildVersion
               xcodebuild -version
               printf '%s\n' "${ImageOS:-}" "${ImageVersion:-}"
             } | shasum -a 256 | cut -d ' ' -f 1
           )"
-          echo "prefix=myakogram-public-bazel-v1-${{ runner.os }}-${{ runner.arch }}-${toolchain}-${{ hashFiles('versions.json', '.bazelrc', '.github/scripts/build-ipa.sh', '.github/scripts/configure-build.py', '.github/workflows/build.yml') }}" >> "$GITHUB_OUTPUT"
+          toolchain="$(
+            {
+              sw_vers -buildVersion
+              xcodebuild -version
+              build-input/bazel --version
+              xcrun --sdk iphoneos --show-sdk-version
+            } | shasum -a 256 | cut -d ' ' -f 1
+          )"
+          echo "prefix=myakogram-public-bazel-v2-${{ runner.os }}-${{ runner.arch }}-${toolchain}" >> "$GITHUB_OUTPUT"
+          echo "legacy-prefix=myakogram-public-bazel-v1-${{ runner.os }}-${{ runner.arch }}-${legacy_toolchain}" >> "$GITHUB_OUTPUT"
 
       # Use restore/save separately: no post-job upload may run after secrets
       # have been written to the build configuration.
@@ -69,6 +81,10 @@ jobs:
           restore-keys: |
             ${{ steps.cache-key.outputs.prefix }}-${{ hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.gitmodules') }}-
             ${{ steps.cache-key.outputs.prefix }}-
+            ${{ steps.cache-key.outputs.legacy-prefix }}-
+
+      - name: Choose build concurrency
+        run: python3 .github/scripts/build-resources.py
 
       - name: Prepare unsigned build
         run: |
@@ -93,10 +109,11 @@ jobs:
           print("Provisioning patch applied")
           PY
 
-      # This pass uses only public placeholder credentials. The final pass
-      # reuses its local outputs and rebuilds BuildConfig and affected targets.
+      # Only placeholder credentials enter this cache. The short final pass
+      # rebuilds the parts affected by the actual API configuration.
       - name: Warm public Bazel cache
         if: ${{ inputs.use_bazel_cache }}
+        id: public-build
         run: |
           bash .github/scripts/build-ipa.sh public
           du -sh "$RUNNER_TEMP/myakogram-public-bazel-cache"
@@ -116,7 +133,16 @@ jobs:
         run: python3 .github/scripts/configure-build.py private
 
       - name: Build IPA
+        id: private-build
         run: bash .github/scripts/build-ipa.sh private
+
+      - name: Report build statistics
+        if: ${{ always() && (steps.public-build.outcome == 'success' || steps.public-build.outcome == 'failure' || steps.private-build.outcome == 'success' || steps.private-build.outcome == 'failure') }}
+        continue-on-error: true
+        env:
+          CACHE_EXACT_HIT: ${{ steps.bazel-cache.outputs.cache-hit }}
+          CACHE_RESTORED_KEY: ${{ steps.bazel-cache.outputs.cache-matched-key }}
+        run: python3 .github/scripts/report-build.py
 
       - name: Prepare IPA
         run: |
@@ -129,4 +155,15 @@ jobs:
           name: MyakoGram
           path: artifacts/MyakoGram.ipa
           if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build statistics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: MyakoGram-build-statistics
+          path: |
+            ${{ runner.temp }}/myakogram-build-metrics/build-statistics.json
+            ${{ runner.temp }}/myakogram-build-metrics/build-statistics.md
+          if-no-files-found: ignore
           retention-days: 7

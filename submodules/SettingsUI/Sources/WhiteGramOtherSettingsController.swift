@@ -9,7 +9,8 @@ import ItemListUI
 import AccountContext
 
 private func whiteGramString(_ strings: PresentationStrings, ru: String, en: String) -> String {
-    return strings.baseLanguageCode.lowercased().hasPrefix("ru") ? ru : en
+    let language = strings.primaryComponent.languageCode.lowercased()
+    return (language.hasPrefix("ru") || (!language.hasPrefix("en") && strings.baseLanguageCode.lowercased().hasPrefix("ru"))) ? ru : en
 }
 
 private func whiteGramString(_ presentationData: ItemListPresentationData, ru: String, en: String) -> String {
@@ -427,7 +428,7 @@ public func whiteGramOtherSettingsController(context: AccountContext) -> ViewCon
     |> map { presentationData, state -> (ItemListControllerState, (ItemListNodeState, WhiteGramOtherSettingsArguments)) in
         let controllerState = ItemListControllerState(
             presentationData: ItemListPresentationData(presentationData),
-            title: .text(whiteGramString(presentationData.strings, ru: "Другие", en: "Other")),
+            title: .text(whiteGramString(presentationData.strings, ru: "Другое", en: "Other")),
             leftNavigationButton: nil,
             rightNavigationButton: nil,
             backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back),
@@ -540,7 +541,7 @@ private func whiteGramOtherTranslationServiceSelectionEntries(strings: Presentat
     return [
         .service(.telegram, state.translationService == .telegram),
         .service(.gTranslate, state.translationService == .gTranslate),
-        .info(whiteGramString(strings, ru: "WhiteGram будет использовать Google Translate, если Telegram недоступен.", en: "WhiteGram will use Google Translate if Telegram is unavailable."))
+        .info(whiteGramString(strings, ru: "MyakoGram будет использовать Google Translate, если Telegram недоступен.", en: "MyakoGram will use Google Translate if Telegram is unavailable."))
     ]
 }
 
@@ -672,7 +673,7 @@ private func whiteGramOtherTranscriptionServiceSelectionEntries(strings: Present
     return [
         .service(.telegram, state.transcriptionService == .telegram),
         .service(.apple, state.transcriptionService == .apple),
-        .info(whiteGramString(strings, ru: "WhiteGram будет использовать Apple, если Telegram недоступен.", en: "WhiteGram will use Apple if Telegram is unavailable."))
+        .info(whiteGramString(strings, ru: "MyakoGram будет использовать Apple, если Telegram недоступен.", en: "MyakoGram will use Apple if Telegram is unavailable."))
     ]
 }
 

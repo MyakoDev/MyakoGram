@@ -5915,7 +5915,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     source = .reference(ChatControllerContextReferenceContentSource(controller: strongSelf, sourceView: node.view, insets: .zero))
                 }
                 
-                let contextController = makeContextController(presentationData: strongSelf.presentationData, source: source, items: items |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+                let contextController = makeContextController(presentationData: strongSelf.presentationData, source: source, items: items |> map { ContextController.Items(content: .list($0 + strongSelf.myakoGramFormattingMenuItems())) }, gesture: gesture)
                 contextController.dismissed = { [weak self] in
                     self?.canReadHistory.set(true)
                 }
@@ -8423,6 +8423,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
         
     func transformEnqueueMessages(_ messages: [EnqueueMessage], silentPosting: Bool, scheduleTime: Int32? = nil, repeatPeriod: Int32? = nil, postpone: Bool = false) -> [EnqueueMessage] {
+        let formattingSettings = MyakoGramTextFormattingSettings.current(accountId: self.context.account.peerId.toInt64(), peerId: self.chatLocation.peerId?.toInt64())
         var defaultThreadId: Int64?
         var defaultReplyMessageSubject: EngineMessageReplySubject?
         switch self.chatLocation {
@@ -8442,7 +8443,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
         
         return messages.map { message in
-            var message = message
+            var message = self.myakoGramFormatMessage(message, settings: formattingSettings)
             
             if let defaultReplyMessageSubject = defaultReplyMessageSubject {
                 switch message {

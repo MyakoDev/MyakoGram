@@ -9,7 +9,8 @@ import ItemListUI
 import AccountContext
 
 private func whiteGramString(_ strings: PresentationStrings, ru: String, en: String) -> String {
-    return strings.baseLanguageCode.lowercased().hasPrefix("ru") ? ru : en
+    let language = strings.primaryComponent.languageCode.lowercased()
+    return (language.hasPrefix("ru") || (!language.hasPrefix("en") && strings.baseLanguageCode.lowercased().hasPrefix("ru"))) ? ru : en
 }
 
 private enum WhiteGramContextMenusSettingsSection: Int32 {
@@ -96,7 +97,7 @@ private extension WhiteGramContextMenuOption {
         case .settingsBusiness:
             return whiteGramString(strings, ru: "Telegram для бизнеса", en: "Telegram Business")
         case .settingsGifts:
-            return "Telegram Gifts"
+            return whiteGramString(strings, ru: "Подарки Telegram", en: "Telegram Gifts")
         case .settingsHelp:
             return whiteGramString(strings, ru: "Помощь", en: "Help")
         case .settingsFAQ:

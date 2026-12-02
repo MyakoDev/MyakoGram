@@ -7,27 +7,29 @@ import TextFormat
 import Markdown
 
 public func whiteGramAuthorizationString(_ string: String) -> String {
-    var result = string
+    // Keep the Telegram subscription name even when branding the client UI.
+    let segments = string.replacingOccurrences(of: "WhiteGram Premium", with: "Telegram Premium").components(separatedBy: "Telegram Premium")
     let replacements: [(String, String)] = [
-        ("Telegram app", "WhiteGram app"),
-        ("Telegram App", "WhiteGram App"),
-        ("Telegram Premium", "WhiteGram Premium"),
-        ("Telegram", "WhiteGram"),
-        ("Телеграме", "WhiteGram"),
-        ("Телеграма", "WhiteGram"),
-        ("Телеграму", "WhiteGram"),
-        ("Телеграмом", "WhiteGram"),
-        ("Телеграм", "WhiteGram"),
-        ("телеграме", "WhiteGram"),
-        ("телеграма", "WhiteGram"),
-        ("телеграму", "WhiteGram"),
-        ("телеграмом", "WhiteGram"),
-        ("телеграм", "WhiteGram")
+        ("WhiteGram", "MyakoGram"),
+        ("Telegram", "MyakoGram"),
+        ("Телеграме", "MyakoGram"),
+        ("Телеграма", "MyakoGram"),
+        ("Телеграму", "MyakoGram"),
+        ("Телеграмом", "MyakoGram"),
+        ("Телеграм", "MyakoGram"),
+        ("телеграме", "MyakoGram"),
+        ("телеграма", "MyakoGram"),
+        ("телеграму", "MyakoGram"),
+        ("телеграмом", "MyakoGram"),
+        ("телеграм", "MyakoGram")
     ]
-    for (source, target) in replacements {
-        result = result.replacingOccurrences(of: source, with: target)
-    }
-    return result
+    return segments.map { segment in
+        var result = segment
+        for (source, target) in replacements {
+            result = result.replacingOccurrences(of: source, with: target)
+        }
+        return result
+    }.joined(separator: "Telegram Premium")
 }
 
 public func authorizationCurrentOptionText(_ type: SentAuthorizationCodeType, phoneNumber: String, email: String?, strings: PresentationStrings, primaryColor: UIColor, accentColor: UIColor) -> NSAttributedString {

@@ -11,7 +11,8 @@ import ItemListUI
 import AccountContext
 
 private func whiteGramString(_ strings: PresentationStrings, ru: String, en: String) -> String {
-    return strings.baseLanguageCode.lowercased().hasPrefix("ru") ? ru : en
+    let language = strings.primaryComponent.languageCode.lowercased()
+    return (language.hasPrefix("ru") || (!language.hasPrefix("en") && strings.baseLanguageCode.lowercased().hasPrefix("ru"))) ? ru : en
 }
 
 private func whiteGramString(_ presentationData: ItemListPresentationData, ru: String, en: String) -> String {
@@ -28,6 +29,7 @@ private final class WhiteGramSettingsArguments {
 
 private enum WhiteGramSettingsSection: Int32 {
     case main
+    case about
 }
 
 private func whiteGramSettingsIcon(backgroundColors: [UIColor], drawGlyph: @escaping (CGContext, CGSize) -> Void) -> UIImage? {
@@ -108,6 +110,7 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
     case media
     case contextMenu
     case other
+    case formatting
     
     func title(strings: PresentationStrings) -> String {
         switch self {
@@ -124,7 +127,9 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
         case .contextMenu:
             return whiteGramString(strings, ru: "Контекстные меню", en: "Context Menus")
         case .other:
-            return whiteGramString(strings, ru: "Другие", en: "Other")
+            return whiteGramString(strings, ru: "Другое", en: "Other")
+        case .formatting:
+            return whiteGramString(strings, ru: "Оформление сообщений", en: "Message Formatting")
         }
     }
     
@@ -144,21 +149,29 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return PresentationResourcesSettings.settings
         case .contextMenu:
             return WhiteGramSettingsIcons.contextMenu
+        case .formatting:
+            return PresentationResourcesSettings.appearance
         }
     }
 }
 
 private enum WhiteGramSettingsEntry: ItemListNodeEntry {
     case category(WhiteGramSettingsCategory)
+    case version(String, String)
     
     var section: ItemListSectionId {
-        return WhiteGramSettingsSection.main.rawValue
+        switch self {
+        case .category: return WhiteGramSettingsSection.main.rawValue
+        case .version: return WhiteGramSettingsSection.about.rawValue
+        }
     }
     
     var stableId: Int32 {
         switch self {
         case let .category(category):
             return category.rawValue
+        case .version:
+            return 100
         }
     }
     
@@ -167,6 +180,11 @@ private enum WhiteGramSettingsEntry: ItemListNodeEntry {
         case let .category(lhsCategory):
             if case let .category(rhsCategory) = rhs {
                 return lhsCategory == rhsCategory
+            }
+            return false
+        case let .version(lhsVersion, lhsBuild):
+            if case let .version(rhsVersion, rhsBuild) = rhs {
+                return lhsVersion == rhsVersion && lhsBuild == rhsBuild
             }
             return false
         }
@@ -193,12 +211,19 @@ private enum WhiteGramSettingsEntry: ItemListNodeEntry {
                     arguments.openCategory(category)
                 }
             )
+        case let .version(version, build):
+            let text = whiteGramString(presentationData, ru: "MyakoGram \(version) · сборка \(build)", en: "MyakoGram \(version) · build \(build)")
+            return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section, textAlignment: .center)
         }
     }
 }
 
 private func whiteGramSettingsEntries() -> [WhiteGramSettingsEntry] {
-    return WhiteGramSettingsCategory.allCases.map(WhiteGramSettingsEntry.category)
+    var entries = WhiteGramSettingsCategory.allCases.map(WhiteGramSettingsEntry.category)
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+    entries.append(.version(version, build))
+    return entries
 }
 
 public func whiteGramSettingsController(context: AccountContext) -> ViewController {
@@ -206,7 +231,6 @@ public func whiteGramSettingsController(context: AccountContext) -> ViewControll
     
     let arguments = WhiteGramSettingsArguments(
         openCategory: { category in
-            print("WhiteGram category tapped:", category)
             switch category {
             case .tabs:
                 pushController?(whiteGramTabsSettingsController(context: context))
@@ -222,6 +246,8 @@ public func whiteGramSettingsController(context: AccountContext) -> ViewControll
                 pushController?(whiteGramContextMenusSettingsController(context: context))
             case .other:
                 pushController?(whiteGramOtherSettingsController(context: context))
+            case .formatting:
+                pushController?(myakoGramTextFormattingController(context: context))
             }
         }
     )

@@ -120,7 +120,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn("--disk_cache=", invocations["private"])
         public_cache = next(arg for arg in invocations["public"] if arg.startswith("--disk_cache="))
         self.assertTrue(public_cache.endswith("/myakogram-public-bazel-cache/actions"))
-        common = lambda args: [arg for arg in args if not arg.startswith("--disk_cache=")]
+        common = lambda args: [arg for arg in args if not arg.startswith(("--disk_cache=", "--profile=", "--build_event_json_file="))]
         self.assertEqual(common(invocations["public"]), common(invocations["private"]))
         self.assertIn("--remote_cache=", invocations["private"])
 

@@ -89,21 +89,21 @@ static NSString *RMIntroWhiteGramString(NSString *string) {
         return nil;
     }
 
-    NSString *result = string;
-    result = [result stringByReplacingOccurrencesOfString:@"Telegram app" withString:@"WhiteGram app"];
-    result = [result stringByReplacingOccurrencesOfString:@"Telegram App" withString:@"WhiteGram App"];
-    result = [result stringByReplacingOccurrencesOfString:@"Telegram Premium" withString:@"WhiteGram Premium"];
-    result = [result stringByReplacingOccurrencesOfString:@"Telegram" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"Телеграме" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"Телеграма" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"Телеграму" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"Телеграмом" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"Телеграм" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"телеграме" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"телеграма" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"телеграму" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"телеграмом" withString:@"WhiteGram"];
-    result = [result stringByReplacingOccurrencesOfString:@"телеграм" withString:@"WhiteGram"];
+    NSString *result = [string stringByReplacingOccurrencesOfString:@"WhiteGram" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"Telegram app" withString:@"MyakoGram app"];
+    result = [result stringByReplacingOccurrencesOfString:@"Telegram App" withString:@"MyakoGram App"];
+    result = [result stringByReplacingOccurrencesOfString:@"Telegram" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"Телеграме" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"Телеграма" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"Телеграму" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"Телеграмом" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"Телеграм" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"телеграме" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"телеграма" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"телеграму" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"телеграмом" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"телеграм" withString:@"MyakoGram"];
+    result = [result stringByReplacingOccurrencesOfString:@"MyakoGram Premium" withString:@"Telegram Premium"];
     return result;
 }
 
