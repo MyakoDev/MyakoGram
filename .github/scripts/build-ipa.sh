@@ -39,7 +39,6 @@ build-input/bazel build Telegram/Telegram \
   --@build_bazel_rules_swift//swift:copt="${SWIFT_JOBS:-2}" \
   --features=-swift.index_while_building \
   --features=-swift.use_global_index_store \
-  --stats_summary \
   --build_event_json_file="$metrics_root/events.jsonl" \
   --profile="$metrics_root/profile.json.gz" \
   --repository_cache="$cache_root/repository" \
