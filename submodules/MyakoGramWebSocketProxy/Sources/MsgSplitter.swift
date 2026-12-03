@@ -1,0 +1,101 @@
+// Adapted from MushroomSquad/tg-ws-proxy-ios (8569bc6c35a5637dab52c1d152e86d311a4736da).
+// Copyright (c) 2026 Flowseal and MushroomSquad. MIT; see ../LICENSE.
+import Foundation
+
+/// Splits TCP stream into MTProto transport packets for one-WS-frame-per-packet sends.
+public final class MsgSplitter {
+    private let dec: AesCtr
+    private var cipherBuf = Data()
+    private var plainBuf = Data()
+    private var disabled = false
+    private let proto: UInt32
+
+    public init(relayInit: Data, proto: UInt32) throws {
+        self.proto = proto
+        let key = relayInit.subdata(in: 8..<40)
+        let iv = relayInit.subdata(in: 40..<56)
+        self.dec = try AesCtr.create(key: key, iv: iv)
+        _ = try self.dec.update(ProtocolConstants.zero64)
+    }
+
+    public func split(_ chunk: Data) throws -> [Data] {
+        if chunk.isEmpty { return [] }
+        if disabled { throw LocalProxyProtocolError.invalidPacket }
+        guard cipherBuf.count + chunk.count <= ProtocolConstants.maximumBufferedBytes else { throw LocalProxyProtocolError.invalidPacket }
+
+        cipherBuf.append(chunk)
+        let plain = try dec.update(chunk)
+        plainBuf.append(plain)
+
+        var parts: [Data] = []
+        var offset = 0
+        let size = cipherBuf.count
+        while offset < size {
+            guard let packetLen = nextPacketLen(offset: offset, avail: size - offset) else { break }
+            if packetLen <= 0 {
+                disabled = true
+                throw LocalProxyProtocolError.invalidPacket
+            }
+            parts.append(cipherBuf.subdata(in: offset..<(offset + packetLen)))
+            offset += packetLen
+        }
+
+        if offset > 0 {
+            cipherBuf = Data(cipherBuf.suffix(from: offset))
+            plainBuf = Data(plainBuf.suffix(from: offset))
+        }
+        return parts
+    }
+
+    public func flush() -> [Data] {
+        if cipherBuf.isEmpty { return [] }
+        let tail = cipherBuf
+        cipherBuf = Data()
+        plainBuf = Data()
+        return [tail]
+    }
+
+    private func nextPacketLen(offset: Int, avail: Int) -> Int? {
+        if avail <= 0 { return nil }
+        switch proto {
+        case ProtocolConstants.protoAbridgedInt:
+            return nextAbridged(offset: offset, avail: avail)
+        case ProtocolConstants.protoIntermediateInt, ProtocolConstants.protoPaddedIntermediateInt:
+            return nextIntermediate(offset: offset, avail: avail)
+        default:
+            return 0
+        }
+    }
+
+    private func nextAbridged(offset: Int, avail: Int) -> Int? {
+        let first = Int(plainBuf[offset])
+        let headerLen: Int
+        let payloadLen: Int
+        if first == 0x7F || first == 0xFF {
+            if avail < 4 { return nil }
+            payloadLen = (
+                Int(plainBuf[offset + 1]) |
+                (Int(plainBuf[offset + 2]) << 8) |
+                (Int(plainBuf[offset + 3]) << 16)
+            ) * 4
+            headerLen = 4
+        } else {
+            payloadLen = (first & 0x7F) * 4
+            headerLen = 1
+        }
+        if payloadLen <= 0 || payloadLen > ProtocolConstants.maximumPacketLength { return 0 }
+        let packetLen = headerLen + payloadLen
+        if avail < packetLen { return nil }
+        return packetLen
+    }
+
+    private func nextIntermediate(offset: Int, avail: Int) -> Int? {
+        if avail < 4 { return nil }
+        let payloadLen = Int((UInt32(plainBuf[offset]) | (UInt32(plainBuf[offset + 1]) << 8) | (UInt32(plainBuf[offset + 2]) << 16) | (UInt32(plainBuf[offset + 3]) << 24)) & 0x7FFF_FFFF)
+        if payloadLen <= 0 { return 0 }
+        if payloadLen > ProtocolConstants.maximumPacketLength { return 0 }
+        let packetLen = 4 + payloadLen
+        if avail < packetLen { return nil }
+        return packetLen
+    }
+}

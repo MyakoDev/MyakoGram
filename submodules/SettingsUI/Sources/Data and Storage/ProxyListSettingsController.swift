@@ -74,7 +74,7 @@ private func proxySettingsCustomStrings(_ strings: PresentationStrings) -> Proxy
             connectionTitle: "Соединение",
             callsHeader: "Звонки",
             forceTcpTitle: "Force TCP",
-            forceTcpInfo: "Force TCP может ухудшить качество аудиозвонков и видеозвонков, но обеспечивает более стабильную связь",
+            forceTcpInfo: "Оставьте выключенным для автоматического выбора UDP/TCP. Включение исключает UDP и P2P и может помешать соединению. MTProto/WebSocket-прокси не переносит медиатрафик звонков; для него нужен совместимый SOCKS5.",
             bestProxyHeader: "Лучший прокси",
             autoConnectOnLaunch: "Автоподключение при заходе"
         )
@@ -83,7 +83,7 @@ private func proxySettingsCustomStrings(_ strings: PresentationStrings) -> Proxy
             connectionTitle: "Connection",
             callsHeader: "Calls",
             forceTcpTitle: "Force TCP",
-            forceTcpInfo: "Force TCP may reduce audio and video call quality, but provides a more stable connection",
+            forceTcpInfo: "Leave off for automatic UDP/TCP selection. Enabling excludes UDP and P2P and can prevent a connection. MTProto/WebSocket proxies do not carry call media; use a compatible SOCKS5 proxy for that.",
             bestProxyHeader: "Best Proxy",
             autoConnectOnLaunch: "Auto-connect on launch"
         )

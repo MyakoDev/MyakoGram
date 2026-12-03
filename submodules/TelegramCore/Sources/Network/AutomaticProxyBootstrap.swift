@@ -198,6 +198,16 @@ private func automaticProxyProbeCandidates(settings: ProxySettings, fetched: [Pr
     return result
 }
 
+private func automaticProxyCandidatesWithLocal(settings: ProxySettings, fetched: [ProxyServerSettings], local: ProxyServerSettings?) -> [ProxyServerSettings] {
+    var candidates = automaticProxyProbeCandidates(settings: settings, fetched: fetched)
+    guard settings.enabled && settings.localWebSocketEnabled else { return candidates }
+    guard let local else { return settings.localWebSocketFallback ? candidates : [] }
+    guard settings.localWebSocketFallback else { return [local] }
+    candidates.removeAll { $0 == local }
+    candidates.insert(local, at: 0)
+    return Array(candidates.prefix(automaticProxyProbeServerLimit))
+}
+
 private func automaticProxySortedAvailableServers(candidates: [ProxyServerSettings], statuses: [ProxyServerSettings: ProxyServerStatus], excluding excludedServer: ProxyServerSettings? = nil) -> [ProxyServerSettings] {
     var availableServers: [(ProxyServerSettings, Double)] = []
     for server in candidates {
@@ -240,6 +250,7 @@ private final class AutomaticProxyBootstrapContext {
     private var excludedActiveServer: ProxyServerSettings?
     private var proxyNeeded = false
     private var connectionIsOnline = false
+    private var localServer: ProxyServerSettings?
     
     init(accountManager: AccountManager<TelegramAccountManagerTypes>, network: Network) {
         self.accountManager = accountManager
@@ -252,16 +263,35 @@ private final class AutomaticProxyBootstrapContext {
             return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? ProxySettings.defaultSettings
         }
         
-        self.settingsDisposable = (combineLatest(settingsSignal, self.fetchedServers.get())
-        |> deliverOn(self.queue)).start(next: { [weak self] settings, fetchedServers in
+        self.settingsDisposable = (combineLatest(settingsSignal, self.fetchedServers.get(), myakoGramLocalProxyStatus())
+        |> deliverOn(self.queue)).start(next: { [weak self] settings, fetchedServers, localStatus in
             guard let strongSelf = self else {
                 return
             }
             strongSelf.currentSettings = settings
+            strongSelf.localServer = localStatus.server
+            myakoGramLocalProxySetEnabled(settings.enabled && settings.localWebSocketEnabled)
+            if settings.enabled && settings.localWebSocketEnabled, let server = localStatus.server, settings.localWebSocketServer != server || (!settings.localWebSocketAutomatic && settings.activeServer == nil) {
+                let _ = updateProxySettingsInteractively(accountManager: strongSelf.accountManager, { current in
+                    guard current.enabled && current.localWebSocketEnabled else { return current }
+                    var current = current
+                    let old = current.localWebSocketServer
+                    let isNew = old != server
+                    if let old { current.servers.removeAll { $0 == old } }
+                    if !current.servers.contains(server) { current.servers.append(server) }
+                    current.localWebSocketServer = server
+                    if (old != nil && current.activeServer == old) || (!current.localWebSocketAutomatic && (isNew || current.activeServer == nil)) {
+                        current.activeServer = server
+                    }
+                    return current
+                }).start()
+            }
             strongSelf.currentFetchedServers = fetchedServers
-            let candidates = automaticProxyProbeCandidates(settings: settings, fetched: fetchedServers)
-            strongSelf.currentCandidates = candidates
-            strongSelf.candidateServers.set(.single(candidates))
+            let candidates = automaticProxyCandidatesWithLocal(settings: settings, fetched: fetchedServers, local: localStatus.server)
+            if strongSelf.currentCandidates != candidates {
+                strongSelf.currentCandidates = candidates
+                strongSelf.candidateServers.set(.single(candidates))
+            }
         })
         
         let statuses = ProxyServersStatuses(network: self.network, servers: self.candidateServers.get())
@@ -306,6 +336,7 @@ private final class AutomaticProxyBootstrapContext {
     
     private func refreshProxyList() {
         self.fetchDisposable?.dispose()
+        if self.currentSettings.localWebSocketEnabled && !self.currentSettings.localWebSocketFallback { return }
         
         var sourceSignals: [Signal<String, NoError>] = []
         for source in automaticProxyBootstrapSources {
@@ -374,7 +405,7 @@ private final class AutomaticProxyBootstrapContext {
             }
             let automaticServers = automaticProxyMergedServers(existing: autoAvailableServers, fetched: usableFetched)
             var settings = automaticProxyReconcileServers(settings: settings, automaticServers: automaticServers)
-            if settings.enabled && settings.autoConnectOnLaunch && settings.activeServer == nil {
+            if settings.enabled && settings.autoConnectOnLaunch && settings.activeServer == nil && !settings.localWebSocketEnabled {
                 settings.activeServer = autoAvailableServers.first
             }
             return settings
@@ -476,12 +507,15 @@ private final class AutomaticProxyBootstrapContext {
         if self.currentSettings.enabled && self.currentSettings.activeServer == bestServer {
             return
         }
+        let isLocal = bestServer == self.localServer
         
         let _ = (updateProxySettingsInteractively(accountManager: self.accountManager, { settings in
             var settings = settings
             guard settings.enabled else {
                 return settings
             }
+            if isLocal && !settings.localWebSocketEnabled { return settings }
+            if !isLocal && settings.localWebSocketEnabled && !settings.localWebSocketFallback { return settings }
             settings.servers = automaticProxyMergedServers(existing: [bestServer], fetched: settings.servers, limit: settings.servers.count + 1)
             if self.currentFetchedServers.contains(bestServer) && !settings.automaticServers.contains(bestServer) {
                 settings.automaticServers.append(bestServer)
@@ -492,7 +526,12 @@ private final class AutomaticProxyBootstrapContext {
     }
     
     private func bestAvailableServer() -> ProxyServerSettings? {
-        return automaticProxySortedAvailableServers(candidates: self.currentCandidates, statuses: self.currentStatuses, excluding: self.excludedActiveServer).first
+        let available = automaticProxySortedAvailableServers(candidates: self.currentCandidates, statuses: self.currentStatuses, excluding: self.excludedActiveServer)
+        if self.currentSettings.localWebSocketEnabled {
+            if let local = self.localServer, local != self.excludedActiveServer, available.contains(local) { return local }
+            if !self.currentSettings.localWebSocketFallback { return nil }
+        }
+        return available.first
     }
 }
 

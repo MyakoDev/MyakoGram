@@ -139,9 +139,6 @@ public var popularTranslationLanguages = [
     "uk"
 ]
 
-@available(iOS 12.0, *)
-private let languageRecognizer = NLLanguageRecognizer()
-
 public func effectiveIgnoredTranslationLanguages(context: AccountContext, ignoredLanguages: [String]?) -> Set<String> {
     var baseLang = context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
     let rawSuffix = "-raw"
@@ -225,9 +222,7 @@ public func canTranslateText(context: AccountContext, text: String, showTranslat
         let dontTranslateLanguages = effectiveIgnoredTranslationLanguages(context: context, ignoredLanguages: ignoredLanguages)
 
         let text = String(text.prefix(64))
-        languageRecognizer.processString(text)
-        let hypotheses = languageRecognizer.languageHypotheses(withMaximum: 3)
-        languageRecognizer.reset()
+        let hypotheses = translationLanguageHypotheses(text, maximumCount: 3)
 
         var supportedTranslationLanguages = supportedTranslationLanguages
         if !showTranslate && showTranslateIfTopical {

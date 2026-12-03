@@ -111,6 +111,32 @@ assert(success.lastOutcome == "saved")
 assert(persisted.records.count == 2)
 batch.flush()
 assert(transaction.getPreferencesEntry(key: archiveDiagnosticsKey)!.get(MyakoGramArchiveDiagnostics.self) == success)
+// Old v1 state decodes without enabling the new global mode or dropping records.
+let oldJSON = "{\"enabled\":true,\"chats\":{\"1\":\"Chat\"},\"records\":[]}".data(using: .utf8)!
+let migrated = try! JSONDecoder().decode(MyakoGramArchiveState.self, from: oldJSON)
+assert(!migrated.allChats && migrated.includesChat("1") && !migrated.includesChat("2"))
+persisted.allChats = true
+message.id = .Id(MessageId(peerId: PeerId(namespace: Namespaces.Peer.CloudChannel, value: 20), namespace: 0, id: 200))
+message.text = "channel post"; message.attributes = []; message.media = []
+batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
+batch.capture(message); batch.flush()
+assert(persisted.records.count == 3) // no manual chat selection
+message.id = .Id(MessageId(peerId: PeerId(21), namespace: 0, id: 201))
+message.text = "bot reply"
+batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
+batch.capture(message); batch.flush()
+assert(persisted.records.count == 4)
+persisted.excludedChats["22"] = "Excluded"
+message.id = .Id(MessageId(peerId: PeerId(22), namespace: 0, id: 202))
+batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
+batch.capture(message); batch.flush(); assert(persisted.records.count == 4)
+message.id = .Id(MessageId(peerId: PeerId(namespace: 99, value: 23), namespace: 0, id: 203))
+batch.capture(message); batch.flush(); assert(persisted.records.count == 4)
+message.id = .Id(MessageId(peerId: PeerId(24), namespace: 0, id: 204))
+message.attributes = [AutoclearTimeoutMessageAttribute()]
+batch.capture(message); batch.flush(); assert(persisted.records.count == 4)
+message.attributes = []; message.flags = [.Incoming, .CopyProtected]
+batch.capture(message); batch.flush(); assert(persisted.records.count == 4)
 print("Archive batch rules and failure reporting passed")
 """
         with tempfile.TemporaryDirectory() as temp:

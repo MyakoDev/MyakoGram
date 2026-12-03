@@ -1118,6 +1118,7 @@ private final class CallSessionManagerContext {
                             }
                             
                             let keyVisualHash = MTSha256(key + gA)
+                            Logger.shared.log("MyakoGramCall", "Outgoing DH verified; confirming session")
                             
                             context.state = .confirming(id: id, accessHash: accessHash, key: key, keyId: keyId, keyVisualHash: keyVisualHash, disposable: (confirmCallSession(network: self.network, stableId: id, accessHash: accessHash, gA: gA, keyFingerprint: keyId, maxLayer: self.maxLayer, versions: selectedVersions) |> deliverOnMainQueue).start(next: { [weak self] updatedCall in
                                 if let strongSelf = self, let context = strongSelf.contexts[internalId], case .confirming = context.state {
@@ -1366,7 +1367,12 @@ private final class CallSessionManagerContext {
     }
     
     private func makeSessionEncryptionKey(config: SecretChatEncryptionConfig, gAHash: Data, b: Data, gA: Data) -> (key: Data, keyId: Int64, keyVisualHash: Data)? {
-        var key = MTExp(self.network.encryptionProvider, gA, b, config.p.makeData())!
+        guard MTSha256(gA) == gAHash,
+              MTCheckIsSafeGAOrB(self.network.encryptionProvider, gA, config.p.makeData()),
+              var key = MTExp(self.network.encryptionProvider, gA, b, config.p.makeData()) else {
+            Logger.shared.log("MyakoGramCall", "Rejected invalid incoming DH value")
+            return nil
+        }
         
         if key.count > 256 {
             key.count = 256
@@ -1384,11 +1390,8 @@ private final class CallSessionManagerContext {
             memcpy(&keyId, bytes.advanced(by: keyHash.count - 8), 8)
         }
         
-        if MTSha256(gA) != gAHash {
-            return nil
-        }
-        
         let keyVisualHash = MTSha256(key + gA)
+        Logger.shared.log("MyakoGramCall", "Incoming DH verified")
         
         return (key, keyId, keyVisualHash)
     }
@@ -1618,6 +1621,7 @@ private func acceptCallSession(accountPeerId: PeerId, postbox: Postbox, network:
         return network.request(Api.functions.phone.acceptCall(peer: .inputPhoneCall(.init(id: stableId, accessHash: accessHash)), gB: Buffer(data: gb), protocol: .phoneCallProtocol(.init(flags: (1 << 0) | (1 << 1), minLayer: minLayer, maxLayer: maxLayer, libraryVersions: versions))))
         |> map(Optional.init)
         |> `catch` { _ -> Signal<Api.phone.PhoneCall?, NoError> in
+            Logger.shared.log("MyakoGramCall", "Session acceptance request failed")
             return .single(nil)
         }
         |> mapToSignal { call -> Signal<AcceptCallResult, NoError> in
@@ -1736,6 +1740,7 @@ private func confirmCallSession(network: Network, stableId: CallSessionStableId,
     return network.request(Api.functions.phone.confirmCall(peer: Api.InputPhoneCall.inputPhoneCall(.init(id: stableId, accessHash: accessHash)), gA: Buffer(data: gA), keyFingerprint: keyFingerprint, protocol: .phoneCallProtocol(.init(flags: (1 << 0) | (1 << 1), minLayer: minLayer, maxLayer: maxLayer, libraryVersions: versions))))
         |> map(Optional.init)
         |> `catch` { _ -> Signal<Api.phone.PhoneCall?, NoError> in
+            Logger.shared.log("MyakoGramCall", "Session confirmation request failed")
             return .single(nil)
         }
         |> map { result -> Api.PhoneCall? in

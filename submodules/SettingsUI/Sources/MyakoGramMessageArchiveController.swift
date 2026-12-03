@@ -17,7 +17,10 @@ private struct ArchiveScreenState: Equatable {
 }
 private final class ArchiveArguments {
     var toggle: (Bool) -> Void = { _ in }
+    var toggleAll: (Bool) -> Void = { _ in }
     var select: () -> Void = {}
+    var exclude: () -> Void = {}
+    var include: (String) -> Void = { _ in }
     var remove: (String) -> Void = { _ in }
     var clear: () -> Void = {}
     var search: (String) -> Void = { _ in }
@@ -27,6 +30,9 @@ private final class ArchiveArguments {
 private enum ArchiveEntry: ItemListNodeEntry {
     case enabled(Bool)
     case info(String)
+    case allChats(Bool)
+    case exclude(String)
+    case excluded(Int, String, String)
     case add(String)
     case chat(Int, String, String)
     case search(String, String)
@@ -34,14 +40,17 @@ private enum ArchiveEntry: ItemListNodeEntry {
     case more(String)
     case clear(String)
     var section: ItemListSectionId {
-        switch self { case .enabled, .info: return 0; case .add, .chat: return 1; case .search, .record, .more: return 2; case .clear: return 3 }
+        switch self { case .enabled, .info, .allChats: return 0; case .add, .chat, .exclude, .excluded: return 1; case .search, .record, .more: return 2; case .clear: return 3 }
     }
     var stableId: Int32 {
         switch self {
         case .enabled: return 0
         case .info: return 1
-        case .add: return 2
-        case let .chat(index, _, _): return 3 + Int32(index)
+        case .allChats: return 2
+        case .add: return 3
+        case let .chat(index, _, _): return 4 + Int32(index)
+        case .exclude: return 50000
+        case let .excluded(index, _, _): return 50001 + Int32(index)
         case .search: return 100000
         case let .record(index, _, _): return 100001 + Int32(index)
         case .more: return 2000000000
@@ -55,6 +64,10 @@ private enum ArchiveEntry: ItemListNodeEntry {
         case let .enabled(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: archiveRussian(presentationData.strings) ? "Архивирование" : "Archiving", value: value, sectionId: self.section, style: .blocks, updated: a.toggle)
         case let .info(text): return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+        case let .allChats(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: archiveRussian(presentationData.strings) ? "Все обычные чаты" : "All Regular Chats", value: value, sectionId: self.section, style: .blocks, updated: a.toggleAll)
+        case let .exclude(title): return ItemListDisclosureItem(presentationData: presentationData, title: title, label: "", sectionId: self.section, style: .blocks, action: a.exclude)
+        case let .excluded(_, id, title): return ItemListDisclosureItem(presentationData: presentationData, title: title, label: "−", sectionId: self.section, style: .blocks, action: { a.include(id) })
         case let .add(title): return ItemListDisclosureItem(presentationData: presentationData, title: title, label: "", sectionId: self.section, style: .blocks, action: a.select)
         case let .chat(_, id, title): return ItemListDisclosureItem(presentationData: presentationData, title: title, label: "✓", sectionId: self.section, style: .blocks, action: { a.remove(id) })
         case let .search(query, placeholder):
@@ -68,7 +81,7 @@ private enum ArchiveEntry: ItemListNodeEntry {
 }
 private func archiveDiagnosticText(_ diagnostics: MyakoGramArchiveDiagnostics, archive: MyakoGramArchiveState, ru: Bool) -> String {
     if !archive.enabled { return ru ? "Запись выключена. Добавление чата с согласием включает запись." : "Recording is disabled. Adding a chat with consent enables recording." }
-    if archive.chats.isEmpty { return ru ? "Чаты ещё не выбраны. Сначала добавьте чат с согласием участников." : "No chats selected. Add a chat with participant consent first." }
+    if !archive.allChats && archive.chats.isEmpty { return ru ? "Чаты ещё не выбраны. Сначала добавьте чат с согласием участников." : "No chats selected. Add a chat with participant consent first." }
     let outcome: String
     switch diagnostics.lastOutcome {
     case "saved": outcome = ru ? "Изменения сохранены." : "Changes saved."
@@ -120,6 +133,12 @@ public func myakoGramMessageArchiveController(context: AccountContext) -> ViewCo
     }
     let a = ArchiveArguments()
     a.toggle = { enabled in update { $0.enabled = enabled } }
+    a.toggleAll = { enabled in
+        if enabled {
+            let ru = archiveRussian(context.sharedContext.currentPresentationData.with { $0 }.strings)
+            confirm(ru ? "Включить локальный архив новых входящих текстов во всех обычных чатах, включая каналы и ботов? Подтверждаю необходимые согласия и право сохранять эти сообщения. Исключения, секретные чаты, автоудаление и защита контента сохраняются. Можно исключить отдельные чаты ниже." : "Archive new incoming text in all regular chats, including channels and bots? I confirm the required consent and permission to retain these messages. Exceptions, secret chats, auto-delete and content protection remain enforced. You can exclude individual chats below.", action: { update { $0.allChats = true; $0.enabled = true } })
+        } else { update { $0.allChats = false } }
+    }
     a.select = {
         let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
         let selector = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.excludeSecretChats, .excludeSavedMessages, .doNotSearchMessages], hasContactSelector: false, title: archiveRussian(strings) ? "Выберите чат" : "Choose Chat"))
@@ -129,6 +148,7 @@ public func myakoGramMessageArchiveController(context: AccountContext) -> ViewCo
             confirm(archiveRussian(strings) ? "Подтверждаю согласие участников этого чата на локальное сохранение полученных текстов и предыдущих версий после правок или удаления. Архивирование начнётся только с новых обновлений. Нажмите на добавленный чат, чтобы отозвать согласие и удалить его архив." : "I confirm that participants consent to keeping received text and earlier versions locally after edits or deletion. Only new updates will be archived. Tap the selected chat to revoke consent and remove its archive.", action: {
                 update { state in
                     state.chats[String(peer.id.toInt64())] = peer.debugDisplayTitle
+                    state.excludedChats.removeValue(forKey: String(peer.id.toInt64()))
                     state.enabled = true
                 }
             })
@@ -136,9 +156,25 @@ public func myakoGramMessageArchiveController(context: AccountContext) -> ViewCo
         push?(selector)
     }
     a.remove = { id in update { state in
+        if state.allChats { state.excludedChats[id] = state.chats[id] ?? "—" }
         state.chats.removeValue(forKey: id)
         state.records.removeAll { String($0.peerId) == id }
     } }
+    a.exclude = {
+        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+        let selector = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.excludeSecretChats, .excludeSavedMessages, .doNotSearchMessages], hasContactSelector: false, title: archiveRussian(strings) ? "Исключить чат" : "Exclude Chat"))
+        selector.peerSelected = { [weak selector] peer, _ in
+            selector?.dismiss()
+            update { state in
+                let id = String(peer.id.toInt64())
+                state.excludedChats[id] = peer.debugDisplayTitle
+                state.chats.removeValue(forKey: id)
+                state.records.removeAll { String($0.peerId) == id }
+            }
+        }
+        push?(selector)
+    }
+    a.include = { id in update { $0.excludedChats.removeValue(forKey: id) } }
     a.clear = {
         let ru = archiveRussian(context.sharedContext.currentPresentationData.with { $0 }.strings)
         confirm(ru ? "Полностью очистить архив, отключить запись и удалить согласия чатов? Это действие нельзя отменить." : "Clear all archived text, disable recording and remove chat consent? This cannot be undone.", action: {
@@ -168,6 +204,9 @@ public func myakoGramMessageArchiveController(context: AccountContext) -> ViewCo
             let status = archiveDiagnosticText(screenData.1, archive: archive, ru: ru)
             entries[1] = .info(explanation + "\n\n" + status)
         }
+        entries.append(.allChats(archive.allChats))
+        entries.append(.exclude(ru ? "Исключить чат и удалить его архив" : "Exclude Chat and Remove Its Archive"))
+        for (index, chat) in archive.excludedChats.sorted(by: { $0.value < $1.value }).enumerated() { entries.append(.excluded(index, chat.key, chat.value)) }
         if screenData.0 == nil { entries[1] = .info(ru ? "Архив загружается или недоступен. Разблокируйте устройство и откройте раздел снова." : "Archive is loading or unavailable. Unlock the device and reopen this screen.") }
         for (index, chat) in archive.chats.sorted(by: { $0.value < $1.value }).enumerated() { entries.append(.chat(index, chat.key, chat.value)) }
         entries.append(.search(state.query, ru ? "Поиск по тексту, имени и чату" : "Search text, sender and chat"))

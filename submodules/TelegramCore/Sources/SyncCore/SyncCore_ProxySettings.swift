@@ -78,6 +78,11 @@ public struct ProxySettings: Codable, Equatable {
     public var useForCalls: Bool
     public var autoConnectOnLaunch: Bool
     public var automaticServers: [ProxyServerSettings]
+    public var localWebSocketEnabled = false
+    public var localWebSocketAutomatic = true
+    public var localWebSocketFallback = true
+    public var localWebSocketServer: ProxyServerSettings?
+    public var localWebSocketPreviousServer: ProxyServerSettings?
     
     public static var defaultSettings: ProxySettings {
         return ProxySettings(enabled: false, servers: [], activeServer: nil, useForCalls: false, autoConnectOnLaunch: false, automaticServers: [])
@@ -101,6 +106,11 @@ public struct ProxySettings: Codable, Equatable {
         self.useForCalls = ((try? container.decode(Int32.self, forKey: "useForCalls")) ?? 0) != 0
         self.autoConnectOnLaunch = ((try? container.decode(Int32.self, forKey: "autoConnectOnLaunch")) ?? 0) != 0
         self.automaticServers = (try? container.decode([ProxyServerSettings].self, forKey: "automaticServers")) ?? []
+        self.localWebSocketEnabled = (try? container.decode(Bool.self, forKey: "localWebSocketEnabled")) ?? false
+        self.localWebSocketAutomatic = (try? container.decode(Bool.self, forKey: "localWebSocketAutomatic")) ?? true
+        self.localWebSocketFallback = (try? container.decode(Bool.self, forKey: "localWebSocketFallback")) ?? true
+        self.localWebSocketServer = try container.decodeIfPresent(ProxyServerSettings.self, forKey: "localWebSocketServer")
+        self.localWebSocketPreviousServer = try container.decodeIfPresent(ProxyServerSettings.self, forKey: "localWebSocketPreviousServer")
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -112,6 +122,11 @@ public struct ProxySettings: Codable, Equatable {
         try container.encode((self.useForCalls ? 1 : 0) as Int32, forKey: "useForCalls")
         try container.encode((self.autoConnectOnLaunch ? 1 : 0) as Int32, forKey: "autoConnectOnLaunch")
         try container.encode(self.automaticServers, forKey: "automaticServers")
+        try container.encode(self.localWebSocketEnabled, forKey: "localWebSocketEnabled")
+        try container.encode(self.localWebSocketAutomatic, forKey: "localWebSocketAutomatic")
+        try container.encode(self.localWebSocketFallback, forKey: "localWebSocketFallback")
+        try container.encodeIfPresent(self.localWebSocketServer, forKey: "localWebSocketServer")
+        try container.encodeIfPresent(self.localWebSocketPreviousServer, forKey: "localWebSocketPreviousServer")
     }
     
     public var effectiveActiveServer: ProxyServerSettings? {

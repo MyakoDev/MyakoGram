@@ -12,7 +12,6 @@ import TelegramCore
 import TranslateUI
 import TooltipComponent
 
-private let languageRecognizer = NLLanguageRecognizer()
 
 enum LocalizedLanguageNameKind {
     case neutral
@@ -263,9 +262,7 @@ final class TextProcessingTranslateContentComponent: Component {
             }
             
             if component.externalState.sourceLanguage == nil {
-                languageRecognizer.processString(component.inputText.text)
-                let hypotheses = languageRecognizer.languageHypotheses(withMaximum: 3)
-                languageRecognizer.reset()
+                let hypotheses = translationLanguageHypotheses(component.inputText.text, maximumCount: 3)
                         
                 let filteredLanguages = hypotheses.sorted(by: { $0.value > $1.value })
                 if let first = filteredLanguages.first {

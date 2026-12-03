@@ -357,7 +357,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         startWithVideo: firstState.2.isVideo,
                         isVideoPossible: firstState.2.isVideoPossible,
                         enableStunMarking: shouldEnableStunMarking(appConfiguration: appConfiguration),
-                        enableTCP: experimentalSettings.enableVoipTcp,
+                        enableTCP: true,
                         forceTcpCalls: experimentalSettings.enableVoipTcp,
                         preferredVideoCodec: experimentalSettings.preferredVideoCodec
                     )
@@ -404,7 +404,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         startWithVideo: firstState.2.isVideo,
                         isVideoPossible: firstState.2.isVideoPossible,
                         enableStunMarking: shouldEnableStunMarking(appConfiguration: appConfiguration),
-                        enableTCP: experimentalSettings.enableVoipTcp,
+                        enableTCP: true,
                         forceTcpCalls: experimentalSettings.enableVoipTcp,
                         preferredVideoCodec: experimentalSettings.preferredVideoCodec
                     )
@@ -673,7 +673,7 @@ public final class PresentationCallManagerImpl: PresentationCallManager {
                         startWithVideo: isVideo,
                         isVideoPossible: isVideoPossible,
                         enableStunMarking: shouldEnableStunMarking(appConfiguration: appConfiguration),
-                        enableTCP: experimentalSettings.enableVoipTcp,
+                        enableTCP: true,
                         forceTcpCalls: experimentalSettings.enableVoipTcp,
                         preferredVideoCodec: experimentalSettings.preferredVideoCodec
                     )

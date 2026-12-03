@@ -112,6 +112,7 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
     case other
     case formatting
     case messageArchive
+    case webSocketProxy
     
     func title(strings: PresentationStrings) -> String {
         switch self {
@@ -133,6 +134,8 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return whiteGramString(strings, ru: "Оформление сообщений", en: "Message Formatting")
         case .messageArchive:
             return whiteGramString(strings, ru: "Архив сообщений", en: "Message Archive")
+        case .webSocketProxy:
+            return whiteGramString(strings, ru: "Встроенный прокси", en: "Built-in Proxy")
         }
     }
     
@@ -156,6 +159,8 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return PresentationResourcesSettings.appearance
         case .messageArchive:
             return PresentationResourcesSettings.chatFolders
+        case .webSocketProxy:
+            return PresentationResourcesSettings.settings
         }
     }
 }
@@ -255,6 +260,8 @@ public func whiteGramSettingsController(context: AccountContext) -> ViewControll
                 pushController?(myakoGramTextFormattingController(context: context))
             case .messageArchive:
                 pushController?(myakoGramMessageArchiveController(context: context))
+            case .webSocketProxy:
+                pushController?(myakoGramWebSocketProxyController(context: context))
             }
         }
     )

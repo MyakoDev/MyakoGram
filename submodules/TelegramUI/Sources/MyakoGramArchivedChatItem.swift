@@ -4,6 +4,7 @@ import AsyncDisplayKit
 import Display
 import SwiftSignalKit
 import TelegramCore
+import Postbox
 import TelegramPresentationData
 
 // A read-only archive row, deliberately not a ChatMessageItem: reply, forward,
@@ -28,15 +29,20 @@ final class MyakoGramArchivedChatItem: ListViewItem {
     }
 }
 private final class MyakoGramArchivedChatNode: ListViewItemNode {
-    private let bubble = ASDisplayNode()
+    private let bubble = ASImageNode()
     private let label = TextNode()
+    private let time = TextNode()
+    private let deletionIcon = ASImageNode()
     private var item: MyakoGramArchivedChatItem?
     init() {
         super.init(layerBacked: false, rotated: true)
         self.transform = CATransform3DMakeRotation(CGFloat.pi, 0, 0, 1)
-        self.bubble.cornerRadius = 16
         self.label.isUserInteractionEnabled = false
+        self.bubble.isUserInteractionEnabled = false
+        self.time.isUserInteractionEnabled = false
+        self.deletionIcon.isUserInteractionEnabled = false
         self.addSubnode(self.bubble); self.addSubnode(self.label)
+        self.addSubnode(self.deletionIcon); self.addSubnode(self.time)
         self.canBeUsedAsScrollToItemAnchor = false
         self.isAccessibilityElement = true
         self.accessibilityTraits = .staticText
@@ -44,24 +50,40 @@ private final class MyakoGramArchivedChatNode: ListViewItemNode {
     func configure(item: MyakoGramArchivedChatItem, params: ListViewItemLayoutParams) -> ListViewItemNodeLayout {
         self.item = item
         let ru = item.data.strings.primaryComponent.languageCode.lowercased().hasPrefix("ru")
-        let formatter = DateFormatter(); formatter.dateStyle = .short; formatter.timeStyle = .short
-        let deleted = item.record.deletedAt.map { formatter.string(from: Date(timeIntervalSince1970: $0)) } ?? ""
-        let title = (ru ? "Удалено · локальный архив" : "Deleted · local archive") + " · " + deleted
-        let text = item.record.sender + "\n" + (item.record.versions.last?.text ?? "") + "\n" + title
-        let color = item.data.theme.theme.list.itemPrimaryTextColor.withAlphaComponent(0.7)
-        let attributed = NSMutableAttributedString(string: text, attributes: [.font: UIFont.systemFont(ofSize: 16), .foregroundColor: color])
-        attributed.addAttributes([.font: UIFont.systemFont(ofSize: 12), .foregroundColor: color], range: (text as NSString).range(of: title, options: .backwards))
-        let (layout, apply) = TextNode.asyncLayout(self.label)(TextNodeLayoutArguments(attributedString: attributed, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: max(40, params.width - params.leftInset - params.rightInset - 88), height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: .zero))
+        let formatter = DateFormatter(); formatter.setLocalizedDateFormatFromTemplate("jmm")
+        let timestamp = formatter.string(from: Date(timeIntervalSince1970: Double(item.record.sentAt)))
+        let showSender = PeerId(item.record.peerId).namespace != Namespaces.Peer.CloudUser
+        let text = (showSender ? item.record.sender + "\n" : "") + (item.record.versions.last?.text ?? "")
+        let theme = item.data.theme.theme
+        let colors = theme.chat.message.incoming
+        let textColor = colors.primaryTextColor.withAlphaComponent(0.72)
+        let statusColor = colors.secondaryTextColor.withAlphaComponent(0.8)
+        let width = max(40, min(params.width * 0.78, params.width - params.leftInset - params.rightInset - 56))
+        let attributed = NSAttributedString(string: text, attributes: [.font: item.data.messageFont, .foregroundColor: textColor])
+        let (layout, apply) = TextNode.asyncLayout(self.label)(TextNodeLayoutArguments(attributedString: attributed, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: .zero))
         _ = apply()
-        let frame = CGRect(x: params.leftInset + 16, y: 4, width: layout.size.width + 24, height: layout.size.height + 20)
+        let (timeLayout, timeApply) = TextNode.asyncLayout(self.time)(TextNodeLayoutArguments(attributedString: NSAttributedString(string: timestamp, attributes: [.font: UIFont.systemFont(ofSize: 11), .foregroundColor: statusColor]), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: width, height: 24), alignment: .natural, cutout: nil, insets: .zero))
+        _ = timeApply()
+        let iconSize: CGFloat = 11
+        let statusWidth = iconSize + 4 + timeLayout.size.width
+        let lastLine = layout.linesRects().last ?? .zero
+        let inline = lastLine.width + 8 + statusWidth <= width
+        let contentWidth = max(layout.size.width, inline ? lastLine.width + 8 + statusWidth : statusWidth)
+        let statusY = inline ? max(0, layout.size.height - timeLayout.size.height) : layout.size.height + 3
+        let height = max(layout.size.height, statusY + timeLayout.size.height)
+        let frame = CGRect(x: params.leftInset + 8, y: 2, width: contentWidth + 26, height: height + 16)
         self.bubble.frame = frame
-        self.bubble.backgroundColor = item.data.theme.theme.list.itemBlocksBackgroundColor
-        // The tint is contained in the archive bubble; normal messages stay intact.
-        self.bubble.borderWidth = 0.5
-        self.bubble.borderColor = UIColor.gray.withAlphaComponent(0.3).cgColor
-        self.bubble.alpha = 0.82
-        self.label.frame = CGRect(x: frame.minX + 12, y: frame.minY + 10, width: layout.size.width, height: layout.size.height)
-        self.accessibilityLabel = text
+        let bubbleColors = colors.bubble.withWallpaper
+        self.bubble.image = messageBubbleImage(maxCornerRadius: item.data.chatBubbleCorners.mainRadius, minCornerRadius: item.data.chatBubbleCorners.auxiliaryRadius, incoming: true, fillColor: bubbleColors.fill.first ?? theme.list.itemBlocksBackgroundColor, strokeColor: bubbleColors.stroke, neighbors: .none, theme: theme.chat, wallpaper: item.data.theme.wallpaper, knockout: false)
+        self.bubble.alpha = 0.85
+        let contentX = frame.minX + 15
+        let contentY = frame.minY + 8
+        self.label.frame = CGRect(x: contentX, y: contentY, width: layout.size.width, height: layout.size.height)
+        let statusX = contentX + contentWidth - statusWidth
+        self.deletionIcon.image = UIImage(systemName: "trash.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .regular))?.withTintColor(statusColor, renderingMode: .alwaysOriginal)
+        self.deletionIcon.frame = CGRect(x: statusX, y: contentY + statusY + floor((timeLayout.size.height - iconSize) / 2), width: iconSize, height: iconSize)
+        self.time.frame = CGRect(x: statusX + iconSize + 4, y: contentY + statusY, width: timeLayout.size.width, height: timeLayout.size.height)
+        self.accessibilityLabel = text + ", " + (ru ? "Удалено, локальный архив, " : "Deleted, local archive, ") + timestamp
         return ListViewItemNodeLayout(contentSize: CGSize(width: params.width, height: frame.maxY + 4), insets: .zero)
     }
     override func layoutForParams(_ params: ListViewItemLayoutParams, item: ListViewItem, previousItem: ListViewItem?, nextItem: ListViewItem?) {

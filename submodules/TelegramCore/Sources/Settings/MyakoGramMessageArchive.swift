@@ -22,9 +22,23 @@ public struct MyakoGramArchiveRecord: Codable, Equatable {
 
 public struct MyakoGramArchiveState: Codable, Equatable {
     public var enabled = true
+    public var allChats = false
     public var chats: [String: String] = [:]
+    public var excludedChats: [String: String] = [:]
     public var records: [MyakoGramArchiveRecord] = []
     public init() {}
+    private enum CodingKeys: String, CodingKey { case enabled, allChats, chats, excludedChats, records }
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        self.allChats = try container.decodeIfPresent(Bool.self, forKey: .allChats) ?? false
+        self.chats = try container.decodeIfPresent([String: String].self, forKey: .chats) ?? [:]
+        self.excludedChats = try container.decodeIfPresent([String: String].self, forKey: .excludedChats) ?? [:]
+        self.records = try container.decodeIfPresent([MyakoGramArchiveRecord].self, forKey: .records) ?? []
+    }
+    public func includesChat(_ id: String) -> Bool {
+        return self.excludedChats[id] == nil && (self.allChats || self.chats[id] != nil)
+    }
 }
 
 // Only aggregate counters and fixed outcomes: no message text, names, IDs or keys.
@@ -133,7 +147,7 @@ final class MyakoGramArchiveBatch {
         guard var state = self.state, state.enabled, case let .Id(id) = message.id,
               id.namespace == Namespaces.Message.Cloud,
               id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup || id.peerId.namespace == Namespaces.Peer.CloudChannel,
-              let chat = state.chats[String(id.peerId.toInt64())] else { return }
+              state.includesChat(String(id.peerId.toInt64())) else { return }
         self.diagnosticsChanged = true
         self.diagnostics.lastOutcome = "outgoing"
         let wasIncoming = self.transaction.getMessage(id)?.flags.contains(.Incoming) == true
@@ -160,7 +174,7 @@ final class MyakoGramArchiveBatch {
             }
         } else {
             let sender = message.authorId.flatMap { self.transaction.getPeer($0)?.debugDisplayTitle } ?? "—"
-            state.records.append(MyakoGramArchiveRecord(peerId: id.peerId.toInt64(), messageId: id.id, sender: sender, chat: peer?.debugDisplayTitle ?? chat, sentAt: message.timestamp, threadId: message.threadId, versions: [version], deletedAt: nil))
+            state.records.append(MyakoGramArchiveRecord(peerId: id.peerId.toInt64(), messageId: id.id, sender: sender, chat: peer?.debugDisplayTitle ?? state.chats[String(id.peerId.toInt64())] ?? "—", sentAt: message.timestamp, threadId: message.threadId, versions: [version], deletedAt: nil))
             self.changed = true
             self.savedChanges &+= 1
         }
@@ -171,7 +185,7 @@ final class MyakoGramArchiveBatch {
         let now = Date().timeIntervalSince1970
         for index in state.records.indices where state.records[index].deletedAt == nil {
             let record = state.records[index]
-            if state.chats[String(record.peerId)] != nil && ids.contains(where: { $0.peerId.toInt64() == record.peerId && $0.namespace == Namespaces.Message.Cloud && $0.id == record.messageId }) {
+            if state.includesChat(String(record.peerId)) && ids.contains(where: { $0.peerId.toInt64() == record.peerId && $0.namespace == Namespaces.Message.Cloud && $0.id == record.messageId }) {
                 state.records[index].deletedAt = now
                 self.changed = true
                 self.savedChanges &+= 1
@@ -215,7 +229,7 @@ public func myakoGramArchiveDeletedRecords(postbox: Postbox, accountId: Int64, p
     |> mapToSignal { _ in
         return postbox.transaction { transaction -> [MyakoGramArchiveRecord] in
             guard let state = myakoGramArchiveRead(transaction: transaction, accountId: accountId),
-                  state.chats[String(peerId.toInt64())] != nil else { return [] }
+                  state.includesChat(String(peerId.toInt64())) else { return [] }
             return state.records.filter { $0.peerId == peerId.toInt64() && $0.deletedAt != nil }
         }
     }

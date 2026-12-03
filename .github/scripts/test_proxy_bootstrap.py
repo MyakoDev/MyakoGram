@@ -29,6 +29,8 @@ struct ProxyServerSettings: Hashable {
 }
 struct ProxySettings {
     var enabled = true
+    var localWebSocketEnabled = false
+    var localWebSocketFallback = true
     var servers: [ProxyServerSettings] = []
     var activeServer: ProxyServerSettings? = nil
     var automaticServers: [ProxyServerSettings] = []
@@ -74,6 +76,16 @@ assert(candidates.first == settings.activeServer)
 assert(candidates.contains(fresh[0]))
 assert(candidates.contains(manual[0]))
 assert(Set(candidates).count == candidates.count)
+let local = server(999)
+settings.localWebSocketEnabled = true
+let localCandidates = automaticProxyCandidatesWithLocal(settings: settings, fetched: fresh, local: local)
+assert(localCandidates.count == 40 && localCandidates.first == local)
+assert(Set(localCandidates).count == localCandidates.count)
+settings.localWebSocketFallback = false
+assert(automaticProxyCandidatesWithLocal(settings: settings, fetched: fresh, local: local) == [local])
+assert(automaticProxyCandidatesWithLocal(settings: settings, fetched: fresh, local: nil).isEmpty)
+settings.localWebSocketEnabled = false
+assert(automaticProxyCandidatesWithLocal(settings: settings, fetched: fresh, local: local) == candidates)
 print("Proxy helper checks passed")
 """
         with tempfile.TemporaryDirectory() as temp:
