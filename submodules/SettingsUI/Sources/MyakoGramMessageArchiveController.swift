@@ -8,6 +8,7 @@ import TelegramPresentationData
 import ItemListUI
 import AccountContext
 import AlertUI
+import PresentationDataUtils
 
 private struct ArchiveScreenState: Equatable {
     var archive: MyakoGramArchiveState?
@@ -74,7 +75,9 @@ public func myakoGramMessageArchiveController(context: AccountContext) -> ViewCo
     var present: ((ViewController) -> Void)?
     var push: ((ViewController) -> Void)?
     func refresh() {
-        let _ = (context.account.postbox.transaction { myakoGramArchiveRead(transaction: $0, accountId: accountId) }
+        let _ = (context.account.postbox.transaction { transaction -> MyakoGramArchiveState? in
+            return myakoGramArchiveRead(transaction: transaction, accountId: accountId)
+        }
         |> deliverOnMainQueue).start(next: { state in
             promise.set(value.modify { current in var current = current; current.archive = state; return current })
         })
@@ -117,7 +120,9 @@ public func myakoGramMessageArchiveController(context: AccountContext) -> ViewCo
     a.clear = {
         let ru = archiveRussian(context.sharedContext.currentPresentationData.with { $0 }.strings)
         confirm(ru ? "Полностью очистить архив, отключить запись и удалить согласия чатов? Это действие нельзя отменить." : "Clear all archived text, disable recording and remove chat consent? This cannot be undone.", action: {
-            let _ = (context.account.postbox.transaction { myakoGramArchiveClear(transaction: $0, accountId: accountId) } |> deliverOnMainQueue).start(next: { success in
+            let _ = (context.account.postbox.transaction { transaction -> Bool in
+                return myakoGramArchiveClear(transaction: transaction, accountId: accountId)
+            } |> deliverOnMainQueue).start(next: { success in
                 if !success {
                     let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
                     present?(textAlertController(context: context, title: nil, text: ru ? "Не удалось очистить защищённый архив. Повторите после разблокировки устройства." : "Could not clear the protected archive. Unlock the device and try again.", actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]))

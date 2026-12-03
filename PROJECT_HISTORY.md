@@ -245,3 +245,28 @@
 - Отправлен ровно один workflow_dispatch с `use_bazel_cache=true`: [GitHub Actions №9](https://github.com/MyakoDev/MyakoGram/actions/runs/47045888301), `run_attempt=1`, SHA совпадает с коммитом. На момент записи выполняется checkout; наличие IPA и успех Swift-компиляции ещё не подтверждены.
 - Через API подтверждены два существующих кэша 1197323375 и 867224070 байт. Кэш не удалялся. Повторный запуск или rerun без нового разрешения запрещён.
 - Эту запись публикуем отдельным коммитом документации; workflow ручной, новый push не запускает сборку. При ошибке сборки сначала сообщить пользователю, без автоматического rerun.
+
+
+### Исправление Bool/Void при очистке архива — 03.12.2026
+
+- По сообщению пользователя облачная сборка упала в обработчике очистки около строки 121: `cannot convert value of type '()' to expected argument type 'Bool'`.
+- Фактический файл — `submodules/SettingsUI/Sources/MyakoGramMessageArchiveController.swift`. `myakoGramArchiveClear` и `myakoGramArchiveWrite` уже возвращают Bool; обработчик сохранения уже имеет явное `transaction -> Bool`.
+- В обработчике очистки добавлены явное `transaction -> Bool in` и `return myakoGramArchiveClear(...)`. Результат проверки `if !success` сохранён; очистка и обработка ошибок не изменены.
+- Локально проверены diff и синтаксис Swift парсером; компиляция Swift на Windows недоступна. Новый commit, push и повторный запуск CI для исправления не выполнялись.
+
+
+### Проверка типов и alert API — 03.12.2026
+
+- Подтверждена фактическая сигнатура `myakoGramArchiveClear(transaction: Transaction, accountId: Int64) -> Bool`. При отказе SecItemDelete возвращается false; основной путь возвращает Bool из `myakoGramArchiveWrite`. Void-веток у функции нет. `@discardableResult` разрешает игнорировать результат, но не меняет его тип.
+- `Postbox.transaction<T>` принимает `(Transaction) -> T` и выдаёт `Signal<T, NoError>`; `.start(next:)` получает T. У сохранения и очистки явно указан `transaction -> Bool`, у чтения добавлен явный `transaction -> MyakoGramArchiveState?`. Существующие UI-callback, которым нужен Void, сохраняют Void.
+- Все три вызова `textAlertController` в экране архива используют перегрузку из `PresentationDataUtils/Sources/AlertTheme.swift`: `context: AccountContext`, `title: String?`, `text: String`, `actions: [TextAlertAction]`, результат ViewController. В SettingsUI BUILD зависимость уже была. Добавлен отсутствовавший `import PresentationDataUtils`; параметры alertContext/theme из других перегрузок не используются.
+- Прочитан завершённый лог сборки №9 через read-only API. В нём пять Swift-диагностик: две пары extra context/missing alertContext (строки 90 и 97), затем Void/Bool (строка 121). Импорт и явный возвращаемый тип устраняют выявленные причины. Это не результат повторной компиляции.
+- Проведена ручная сверка типов/сигнатур моделей архива, Postbox/CryptoKit/Keychain-обвязки, ItemListUI, нового ListViewItem, нового case ChatHistoryEntry, сигналов истории, APNs-helper, call-state switch и UIKit-отрисовки островка. Прежние импорты транзитивных зависимостей без изменений BUILD не переписывались.
+- 15 Swift-файлов этапа проверены tree-sitter относительно базового коммита: новых синтаксических ошибок нет; прежняя ошибка парсера AccountStateManagementUtils совпадает с базой. Bazel glob охватывают все новые файлы. git diff --check проходит.
+- В текущем Windows-окружении нет swift/swiftc, clang, Docker, Xcode/iOS SDK; WSL не установлен. Полная компиляторная проверка типов UIKit/модулей Telegram недоступна. Сверка исходных интерфейсов и синтаксический парсер не выдаются за swiftc -typecheck. Других подтверждённых ошибок компиляции в проверенном коде не найдено; успех следующей iOS-компиляции не заявляется.
+- Исправления остаются локально. Новая сборка, commit и push не выполнялись; кэш и чужие изменения сохранены.
+
+
+### Разрешение на публикацию исправления архива — 03.12.2026
+
+Пользователь явно поручил commit, push и новую сборку. Публикуются только исправление `MyakoGramMessageArchiveController.swift` (импорт PresentationDataUtils, явные типы транзакций чтения/очистки) и история проекта. Workflow, флаги Bazel, зависимости и секреты не меняются; кэш сохраняется. Разрешён один новый workflow_dispatch с use_bazel_cache=true; при ошибке сообщить пользователю без автоматического rerun.
