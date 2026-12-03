@@ -35,6 +35,40 @@ private enum LocalProxyEntry: ItemListNodeEntry {
     }
 }
 
+private func localProxySettingsUpdated(_ previous: ProxySettings, id: Int32, enabled: Bool) -> ProxySettings {
+    var value = previous
+    switch id {
+    case 0:
+        value.localWebSocketEnabled = enabled
+        if enabled {
+            value.enabled = true
+            value.autoConnectOnLaunch = true
+            if value.localWebSocketServer == nil || value.activeServer != value.localWebSocketServer { value.localWebSocketPreviousServer = value.activeServer }
+            if !value.localWebSocketAutomatic || !value.localWebSocketFallback { value.activeServer = nil }
+        } else {
+            if let local = value.localWebSocketServer {
+                value.servers.removeAll { $0 == local }
+                if value.activeServer == local {
+                    if let previous = value.localWebSocketPreviousServer, value.servers.contains(previous) {
+                        value.activeServer = previous
+                    } else { value.activeServer = nil }
+                }
+            }
+            value.localWebSocketServer = nil
+            value.localWebSocketPreviousServer = nil
+            if value.activeServer == nil { value.enabled = false }
+        }
+    case 1:
+        value.localWebSocketAutomatic = enabled
+        if !enabled && value.localWebSocketEnabled { value.activeServer = value.localWebSocketServer }
+    case 2:
+        value.localWebSocketFallback = enabled
+        if !enabled && value.localWebSocketEnabled { value.activeServer = value.localWebSocketServer }
+    default: break
+    }
+    return value
+}
+
 public func myakoGramWebSocketProxyController(context: AccountContext) -> ViewController {
     var push: ((ViewController) -> Void)?
     let settings = context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings]) |> map { view in
@@ -42,32 +76,7 @@ public func myakoGramWebSocketProxyController(context: AccountContext) -> ViewCo
     }
     let arguments = LocalProxyArguments(update: { id, enabled in
         let _ = updateProxySettingsInteractively(accountManager: context.sharedContext.accountManager, { previous in
-            var value = previous
-            switch id {
-            case 0:
-                value.localWebSocketEnabled = enabled
-                if enabled {
-                    value.enabled = true
-                    value.autoConnectOnLaunch = true
-                    if value.activeServer != value.localWebSocketServer { value.localWebSocketPreviousServer = value.activeServer }
-                    if !value.localWebSocketAutomatic || !value.localWebSocketFallback { value.activeServer = nil }
-                } else {
-                    if let local = value.localWebSocketServer {
-                        value.servers.removeAll { $0 == local }
-                        if value.activeServer == local { value.activeServer = value.localWebSocketPreviousServer }
-                    }
-                    value.localWebSocketServer = nil
-                    if value.activeServer == nil { value.enabled = false }
-                }
-            case 1:
-                value.localWebSocketAutomatic = enabled
-                if !enabled && value.localWebSocketEnabled { value.activeServer = value.localWebSocketServer }
-            case 2:
-                value.localWebSocketFallback = enabled
-                if !enabled && value.localWebSocketEnabled { value.activeServer = value.localWebSocketServer }
-            default: break
-            }
-            return value
+            return localProxySettingsUpdated(previous, id: id, enabled: enabled)
         }).start()
     }, license: { push?(localProxyLicenseController(context: context)) })
     let signal = combineLatest(context.sharedContext.presentationData, settings, myakoGramLocalProxyStatus(), context.account.network.connectionStatus)

@@ -17,6 +17,8 @@ class ProxyBootstrapTests(unittest.TestCase):
         source = (ROOT / "submodules/TelegramCore/Sources/Network/AutomaticProxyBootstrap.swift").read_text(encoding="utf-8")
         helpers = source[source.index("private func automaticProxyHostIsIPAddress"):source.index("private func automaticProxyFetchSource")]
         helpers += source[source.index("private func automaticProxyParseServers"):source.index("private func automaticProxySortedAvailableServers")]
+        screen = (ROOT / "submodules/SettingsUI/Sources/MyakoGramWebSocketProxyController.swift").read_text(encoding="utf-8")
+        helpers += screen[screen.index("private func localProxySettingsUpdated"):screen.index("public func myakoGramWebSocketProxyController")]
         fixture = r"""
 import Foundation
 private let automaticProxyStoredServerLimit = 40
@@ -31,6 +33,10 @@ struct ProxySettings {
     var enabled = true
     var localWebSocketEnabled = false
     var localWebSocketFallback = true
+    var localWebSocketAutomatic = true
+    var localWebSocketServer: ProxyServerSettings? = nil
+    var localWebSocketPreviousServer: ProxyServerSettings? = nil
+    var autoConnectOnLaunch = false
     var servers: [ProxyServerSettings] = []
     var activeServer: ProxyServerSettings? = nil
     var automaticServers: [ProxyServerSettings] = []
@@ -86,6 +92,23 @@ assert(automaticProxyCandidatesWithLocal(settings: settings, fetched: fresh, loc
 assert(automaticProxyCandidatesWithLocal(settings: settings, fetched: fresh, local: nil).isEmpty)
 settings.localWebSocketEnabled = false
 assert(automaticProxyCandidatesWithLocal(settings: settings, fetched: fresh, local: local) == candidates)
+// Restoring the previous route must respect manual removal and a direct route.
+var routing = ProxySettings()
+routing.servers = [manual[0], local]
+routing.activeServer = local
+routing.localWebSocketEnabled = true
+routing.localWebSocketServer = local
+routing.localWebSocketPreviousServer = manual[0]
+let restored = localProxySettingsUpdated(routing, id: 0, enabled: false)
+assert(restored.activeServer == manual[0] && restored.servers == [manual[0]])
+routing.servers = [local] // the user removed the previous server
+let removed = localProxySettingsUpdated(routing, id: 0, enabled: false)
+assert(removed.activeServer == nil && !removed.enabled && removed.servers.isEmpty)
+assert(removed.localWebSocketPreviousServer == nil)
+var direct = ProxySettings()
+direct.localWebSocketPreviousServer = manual[0] // stale older selection
+let started = localProxySettingsUpdated(direct, id: 0, enabled: true)
+assert(started.localWebSocketPreviousServer == nil && started.activeServer == nil)
 print("Proxy helper checks passed")
 """
         with tempfile.TemporaryDirectory() as temp:
