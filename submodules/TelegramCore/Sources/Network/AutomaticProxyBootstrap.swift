@@ -4,7 +4,8 @@ import Postbox
 import MtProtoKit
 
 private let automaticProxyBootstrapSources: [String] = [
-    "https://raw.githubusercontent.com/SoliSpirit/mtproto/master/all_proxies.txt"
+    "https://raw.githubusercontent.com/SoliSpirit/mtproto/master/all_proxies.txt",
+    "https://cdn.jsdelivr.net/gh/SoliSpirit/mtproto@master/all_proxies.txt"
 ]
 
 private let automaticProxyRefreshInterval: Double = 10.0 * 60.0
@@ -66,6 +67,7 @@ private func automaticProxyHostIsDomainName(_ host: String) -> Bool {
 private func automaticProxyFetchSource(_ source: String) -> Signal<String, NoError> {
     return Signal { subscriber in
         guard let url = URL(string: source) else {
+            subscriber.putNext("")
             subscriber.putCompletion()
             return EmptyDisposable
         }
@@ -74,9 +76,13 @@ private func automaticProxyFetchSource(_ source: String) -> Signal<String, NoErr
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 15.0
         
-        let task = URLSession.shared.dataTask(with: request, completionHandler: { data, _, _ in
-            if let data = data, let text = String(data: data, encoding: .utf8) {
+        let task = URLSession.shared.dataTask(with: request, completionHandler: { data, response, error in
+            if error == nil, let response = response as? HTTPURLResponse, (200 ..< 300).contains(response.statusCode), let data = data, let text = String(data: data, encoding: .utf8) {
                 subscriber.putNext(text)
+            } else {
+                // Every source emits once so one unavailable mirror cannot
+                // prevent combineLatest from using the successful downloads.
+                subscriber.putNext("")
             }
             subscriber.putCompletion()
         })
@@ -111,7 +117,7 @@ private func automaticProxyParseServers(_ text: String) -> [ProxyServerSettings]
                 host = item.value?.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "."))
             case "port":
                 if let value = item.value, let parsed = Int32(value) {
-                    port = abs(parsed)
+                    if parsed > 0 && parsed <= 65535 { port = parsed }
                 }
             case "secret":
                 if let value = item.value, let parsedSecret = MTProxySecret.parse(value) {
@@ -122,7 +128,7 @@ private func automaticProxyParseServers(_ text: String) -> [ProxyServerSettings]
             }
         }
         
-        if let host = host, !host.isEmpty, automaticProxyHostIsDomainName(host), let port = port, port > 0, port <= 65535, let secret = secret {
+        if let host = host, !host.isEmpty, (automaticProxyHostIsDomainName(host) || automaticProxyHostIsIPAddress(host)), let port = port, port > 0, port <= 65535, let secret = secret {
             let server = ProxyServerSettings(host: host, port: port, connection: .mtp(secret: secret))
             if !seen.contains(server) {
                 seen.insert(server)
@@ -157,31 +163,39 @@ private func automaticProxyMergedServers(existing: [ProxyServerSettings], fetche
     return result
 }
 
-private func automaticProxyManualServers(settings: ProxySettings, fetchedServers: [ProxyServerSettings]) -> [ProxyServerSettings] {
-    let automaticSet = Set(settings.automaticServers)
-    let fetchedSet = Set(fetchedServers)
-    let migrateLegacyAutomaticServers = automaticSet.isEmpty && settings.autoConnectOnLaunch && settings.servers.count >= automaticProxyStoredServerLimit / 2
-    return settings.servers.filter { server in
-        if automaticSet.contains(server) {
-            return false
-        }
-        if fetchedSet.contains(server) {
-            return false
-        }
-        if migrateLegacyAutomaticServers, case .mtp = server.connection, automaticProxyHostIsDomainName(server.host) {
-            return false
-        }
-        return true
+// Keep manually configured servers and the active connection across list updates.
+// A feed refresh must not disable a proxy or guess which manual entries are old.
+private func automaticProxyReconcileServers(settings: ProxySettings, automaticServers: [ProxyServerSettings]) -> ProxySettings {
+    let previousAutomatic = Set(settings.automaticServers)
+    let manualServers = settings.servers.filter { !previousAutomatic.contains($0) }
+    let manualSet = Set(manualServers)
+    var retained = manualServers
+    if let active = settings.activeServer, !retained.contains(active) { retained.append(active) }
+    var result = settings
+    result.servers = automaticProxyMergedServers(existing: retained, fetched: automaticServers, limit: retained.count + automaticServers.count)
+    result.automaticServers = automaticServers.filter { !manualSet.contains($0) }
+    if let active = settings.activeServer, previousAutomatic.contains(active), !result.automaticServers.contains(active) {
+        result.automaticServers.append(active)
     }
+    return result
 }
 
-private func automaticProxyCleanupActiveServer(settings: inout ProxySettings) {
-    if let activeServer = settings.activeServer, !settings.servers.contains(activeServer) {
-        settings.activeServer = nil
-        if settings.enabled && !settings.autoConnectOnLaunch {
-            settings.enabled = false
+// Probe fresh candidates even when the saved list already fills the probe limit.
+private func automaticProxyProbeCandidates(settings: ProxySettings, fetched: [ProxyServerSettings]) -> [ProxyServerSettings] {
+    var result: [ProxyServerSettings] = []
+    var seen = Set<ProxyServerSettings>()
+    if let active = settings.activeServer { result.append(active); seen.insert(active) }
+    for index in 0 ..< max(settings.servers.count, fetched.count) {
+        var pair: [ProxyServerSettings] = []
+        if index < fetched.count { pair.append(fetched[index]) }
+        if index < settings.servers.count { pair.append(settings.servers[index]) }
+        for server in pair where !seen.contains(server) {
+            seen.insert(server)
+            result.append(server)
+            if result.count >= automaticProxyProbeServerLimit { return result }
         }
     }
+    return result
 }
 
 private func automaticProxySortedAvailableServers(candidates: [ProxyServerSettings], statuses: [ProxyServerSettings: ProxyServerStatus], excluding excludedServer: ProxyServerSettings? = nil) -> [ProxyServerSettings] {
@@ -225,6 +239,7 @@ private final class AutomaticProxyBootstrapContext {
     private var lastStoredFetchedServers: [ProxyServerSettings] = []
     private var excludedActiveServer: ProxyServerSettings?
     private var proxyNeeded = false
+    private var connectionIsOnline = false
     
     init(accountManager: AccountManager<TelegramAccountManagerTypes>, network: Network) {
         self.accountManager = accountManager
@@ -244,7 +259,7 @@ private final class AutomaticProxyBootstrapContext {
             }
             strongSelf.currentSettings = settings
             strongSelf.currentFetchedServers = fetchedServers
-            let candidates = automaticProxyMergedServers(existing: settings.servers, fetched: Array(fetchedServers.prefix(automaticProxyProbeServerLimit)), limit: automaticProxyProbeServerLimit)
+            let candidates = automaticProxyProbeCandidates(settings: settings, fetched: fetchedServers)
             strongSelf.currentCandidates = candidates
             strongSelf.candidateServers.set(.single(candidates))
         })
@@ -257,7 +272,7 @@ private final class AutomaticProxyBootstrapContext {
             }
             strongSelf.currentStatuses = statuses
             strongSelf.storeAvailableFetchedServersIfNeeded()
-            if strongSelf.currentSettings.enabled && (strongSelf.currentSettings.autoConnectOnLaunch || strongSelf.proxyNeeded) {
+            if !strongSelf.connectionIsOnline && strongSelf.currentSettings.enabled && (strongSelf.currentSettings.autoConnectOnLaunch || strongSelf.proxyNeeded) {
                 if let activeServer = strongSelf.currentSettings.activeServer, case .notAvailable? = statuses[activeServer] {
                     strongSelf.excludedActiveServer = activeServer
                     strongSelf.proxyNeeded = true
@@ -328,21 +343,13 @@ private final class AutomaticProxyBootstrapContext {
         self.lastStoredFetchedServers = fetchedServers
         
         let _ = (updateProxySettingsInteractively(accountManager: self.accountManager, { settings in
-            var settings = settings
-            let manualServers = automaticProxyManualServers(settings: settings, fetchedServers: fetchedServers)
-            settings.servers = automaticProxyMergedServers(existing: fetchedServers, fetched: manualServers)
-            settings.automaticServers = fetchedServers
-            if let activeServer = settings.activeServer, automaticProxyHostIsIPAddress(activeServer.host) {
-                settings.activeServer = nil
-                settings.enabled = false
-            }
-            automaticProxyCleanupActiveServer(settings: &settings)
-            return settings
+            return automaticProxyReconcileServers(settings: settings, automaticServers: fetchedServers)
         })).start()
     }
     
     private func storeAvailableFetchedServersIfNeeded() {
-        let fetchedSet = Set(self.currentFetchedServers)
+        let currentFetchedServers = self.currentFetchedServers
+        let fetchedSet = Set(currentFetchedServers)
         let statuses = self.currentStatuses
         var autoAvailableServers: [ProxyServerSettings] = []
         for server in automaticProxySortedAvailableServers(candidates: self.currentCandidates, statuses: statuses) {
@@ -361,31 +368,23 @@ private final class AutomaticProxyBootstrapContext {
         self.lastStoredAvailableServers = autoAvailableServers
         
         let _ = (updateProxySettingsInteractively(accountManager: self.accountManager, { settings in
-            var settings = settings
-            let automaticSet = Set(settings.automaticServers)
-            let existingServers = settings.servers.filter { server in
-                if automaticSet.contains(server) && !fetchedSet.contains(server) {
-                    return false
-                }
-                if fetchedSet.contains(server), case .notAvailable? = statuses[server] {
-                    return false
-                }
+            let usableFetched = currentFetchedServers.filter { server in
+                if case .notAvailable? = statuses[server] { return false }
                 return true
             }
-            let mergedServers = automaticProxyMergedServers(existing: autoAvailableServers, fetched: existingServers)
-            settings.servers = mergedServers
-            settings.automaticServers = settings.automaticServers.filter { fetchedSet.contains($0) }
-            if settings.enabled && settings.autoConnectOnLaunch {
-                settings.activeServer = automaticProxySortedAvailableServers(candidates: mergedServers, statuses: statuses).first
+            let automaticServers = automaticProxyMergedServers(existing: autoAvailableServers, fetched: usableFetched)
+            var settings = automaticProxyReconcileServers(settings: settings, automaticServers: automaticServers)
+            if settings.enabled && settings.autoConnectOnLaunch && settings.activeServer == nil {
+                settings.activeServer = autoAvailableServers.first
             }
-            automaticProxyCleanupActiveServer(settings: &settings)
             return settings
         })).start()
     }
     
     private func connectionStatusUpdated(_ status: ConnectionStatus) {
         switch status {
-        case .online:
+        case .online, .updating:
+            self.connectionIsOnline = true
             self.proxyNeeded = false
             self.excludedActiveServer = nil
             self.activationTimer?.invalidate()
@@ -393,6 +392,7 @@ private final class AutomaticProxyBootstrapContext {
             self.connectionFallbackTimer?.invalidate()
             self.connectionFallbackTimer = nil
         case let .connecting(proxyAddress, proxyHasConnectionIssues):
+            self.connectionIsOnline = false
             if proxyHasConnectionIssues {
                 self.excludedActiveServer = self.currentSettings.activeServer
             }
@@ -403,10 +403,12 @@ private final class AutomaticProxyBootstrapContext {
                     self.scheduleConnectionFallback()
                 }
             }
-        case .waitingForNetwork, .updating:
-            if self.currentSettings.enabled && self.currentSettings.autoConnectOnLaunch {
-                self.scheduleProxyActivation()
-            }
+        case .waitingForNetwork:
+            self.connectionIsOnline = false
+            self.activationTimer?.invalidate()
+            self.activationTimer = nil
+            self.connectionFallbackTimer?.invalidate()
+            self.connectionFallbackTimer = nil
         }
     }
     
@@ -465,6 +467,8 @@ private final class AutomaticProxyBootstrapContext {
         guard self.currentSettings.enabled else {
             return
         }
+        // A live MTProto connection is stronger evidence than a changing probe RTT.
+        guard !self.connectionIsOnline || self.currentSettings.activeServer == nil else { return }
         guard let bestServer = self.bestAvailableServer() else {
             self.refreshProxyList()
             return
@@ -478,7 +482,7 @@ private final class AutomaticProxyBootstrapContext {
             guard settings.enabled else {
                 return settings
             }
-            settings.servers = automaticProxyMergedServers(existing: settings.servers, fetched: [bestServer])
+            settings.servers = automaticProxyMergedServers(existing: [bestServer], fetched: settings.servers, limit: settings.servers.count + 1)
             if self.currentFetchedServers.contains(bestServer) && !settings.automaticServers.contains(bestServer) {
                 settings.automaticServers.append(bestServer)
             }
@@ -488,7 +492,7 @@ private final class AutomaticProxyBootstrapContext {
     }
     
     private func bestAvailableServer() -> ProxyServerSettings? {
-        return automaticProxySortedAvailableServers(candidates: self.currentSettings.servers, statuses: self.currentStatuses, excluding: self.excludedActiveServer).first
+        return automaticProxySortedAvailableServers(candidates: self.currentCandidates, statuses: self.currentStatuses, excluding: self.excludedActiveServer).first
     }
 }
 

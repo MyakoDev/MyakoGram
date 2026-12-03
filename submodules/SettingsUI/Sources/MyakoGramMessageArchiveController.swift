@@ -66,6 +66,25 @@ private enum ArchiveEntry: ItemListNodeEntry {
         }
     }
 }
+private func archiveDiagnosticText(_ diagnostics: MyakoGramArchiveDiagnostics, archive: MyakoGramArchiveState, ru: Bool) -> String {
+    if !archive.enabled { return ru ? "Запись выключена. Добавление чата с согласием включает запись." : "Recording is disabled. Adding a chat with consent enables recording." }
+    if archive.chats.isEmpty { return ru ? "Чаты ещё не выбраны. Сначала добавьте чат с согласием участников." : "No chats selected. Add a chat with participant consent first." }
+    let outcome: String
+    switch diagnostics.lastOutcome {
+    case "saved": outcome = ru ? "Изменения сохранены." : "Changes saved."
+    case "write-failed": outcome = ru ? "ОШИБКА: автоматическое сохранение не удалось. Архив мог пропустить последнее обновление." : "ERROR: automatic save failed. The latest update may be missing."
+    case "read-failed": outcome = ru ? "ОШИБКА: обработчик сообщений не смог открыть архив." : "ERROR: the message handler could not open the archive."
+    case "ephemeral": outcome = ru ? "Сообщение с таймером не архивируется." : "Messages with a self-destruct timer are excluded."
+    case "protected": outcome = ru ? "Защищённое сообщение не архивируется." : "Protected messages are excluded."
+    case "outgoing": outcome = ru ? "Исходящие сообщения не архивируются." : "Outgoing messages are excluded."
+    case "empty-text": outcome = ru ? "В сообщении нет текста для архива." : "No text to archive in the message."
+    case "service": outcome = ru ? "Служебное сообщение не архивируется." : "Service messages are excluded."
+    case "unchanged": outcome = ru ? "Эта версия текста уже сохранена." : "This version was already saved."
+    default: outcome = ru ? "Входящие обновления выбранных чатов ещё не обработаны." : "No incoming updates from selected chats processed yet."
+    }
+    return (ru ? "Входящих обновлений: \(diagnostics.incomingUpdates). Сохранённых изменений: \(diagnostics.savedChanges).\n" : "Incoming updates: \(diagnostics.incomingUpdates). Saved changes: \(diagnostics.savedChanges).\n") + outcome
+}
+
 private func archiveRussian(_ strings: PresentationStrings) -> Bool { return strings.primaryComponent.languageCode.lowercased().hasPrefix("ru") }
 
 public func myakoGramMessageArchiveController(context: AccountContext) -> ViewController {
@@ -108,7 +127,10 @@ public func myakoGramMessageArchiveController(context: AccountContext) -> ViewCo
             selector?.dismiss()
             guard peer.id.namespace != Namespaces.Peer.SecretChat else { return }
             confirm(archiveRussian(strings) ? "Подтверждаю согласие участников этого чата на локальное сохранение полученных текстов и предыдущих версий после правок или удаления. Архивирование начнётся только с новых обновлений. Нажмите на добавленный чат, чтобы отозвать согласие и удалить его архив." : "I confirm that participants consent to keeping received text and earlier versions locally after edits or deletion. Only new updates will be archived. Tap the selected chat to revoke consent and remove its archive.", action: {
-                update { $0.chats[String(peer.id.toInt64())] = peer.debugDisplayTitle }
+                update { state in
+                    state.chats[String(peer.id.toInt64())] = peer.debugDisplayTitle
+                    state.enabled = true
+                }
             })
         }
         push?(selector)
@@ -137,12 +159,16 @@ public func myakoGramMessageArchiveController(context: AccountContext) -> ViewCo
         push?(myakoGramArchiveRecordController(context: context, record: record))
     }
     refresh()
-    let signal = combineLatest(context.sharedContext.presentationData, promise.get()) |> deliverOnMainQueue
-    |> map { data, state -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    let signal = combineLatest(context.sharedContext.presentationData, promise.get(), myakoGramArchiveScreenData(postbox: context.account.postbox, accountId: accountId)) |> deliverOnMainQueue
+    |> map { data, state, screenData -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let ru = archiveRussian(data.strings)
-        let archive = state.archive ?? MyakoGramArchiveState()
+        let archive = screenData.0 ?? MyakoGramArchiveState()
         var entries: [ArchiveEntry] = [.enabled(archive.enabled), .info(ru ? "Только полученные обычные тексты из выбранных чатов с согласием участников. Секретные, временные и защищённые сообщения исключены. Хранение зашифровано на устройстве; ключ не переносится на другое устройство. Время правки и удаления — время получения обновления клиентом. Выключение останавливает запись, старые записи доступны до очистки." : "Received ordinary text from selected chats with participant consent only. Secret, disappearing and protected messages are excluded. Encrypted on this device; the key cannot migrate to another device. Edit/deletion times indicate when this client received an update. Disabling stops recording; existing entries remain until cleared."), .add(ru ? "Добавить чат с согласием" : "Add Chat with Consent")]
-        if state.archive == nil { entries[1] = .info(ru ? "Архив загружается или недоступен. Разблокируйте устройство и откройте раздел снова." : "Archive is loading or unavailable. Unlock the device and reopen this screen.") }
+        if case let .info(explanation) = entries[1] {
+            let status = archiveDiagnosticText(screenData.1, archive: archive, ru: ru)
+            entries[1] = .info(explanation + "\n\n" + status)
+        }
+        if screenData.0 == nil { entries[1] = .info(ru ? "Архив загружается или недоступен. Разблокируйте устройство и откройте раздел снова." : "Archive is loading or unavailable. Unlock the device and reopen this screen.") }
         for (index, chat) in archive.chats.sorted(by: { $0.value < $1.value }).enumerated() { entries.append(.chat(index, chat.key, chat.value)) }
         entries.append(.search(state.query, ru ? "Поиск по тексту, имени и чату" : "Search text, sender and chat"))
         let records = archive.records.filter { record in state.query.isEmpty || ([record.sender, record.chat] + record.versions.map { $0.text }).contains { $0.localizedCaseInsensitiveContains(state.query) } }.sorted { ($0.deletedAt ?? $0.versions.last?.observedAt ?? 0) > ($1.deletedAt ?? $1.versions.last?.observedAt ?? 0) }

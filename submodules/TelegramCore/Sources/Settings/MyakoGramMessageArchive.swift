@@ -27,6 +27,14 @@ public struct MyakoGramArchiveState: Codable, Equatable {
     public init() {}
 }
 
+// Only aggregate counters and fixed outcomes: no message text, names, IDs or keys.
+public struct MyakoGramArchiveDiagnostics: Codable, Equatable {
+    public var incomingUpdates: Int64 = 0
+    public var savedChanges: Int64 = 0
+    public var lastOutcome: String = "waiting"
+    public init() {}
+}
+
 private struct ArchiveEnvelope: Codable {
     var installation: String
     var sealed: Data
@@ -34,6 +42,7 @@ private struct ArchiveEnvelope: Codable {
 }
 
 private let archiveKey = ValueBoxKey("MyakoGram.MessageArchive.v1")
+private let archiveDiagnosticsKey = ValueBoxKey("MyakoGram.MessageArchive.Diagnostics.v1")
 
 // The archive is encrypted independently of the already encrypted account DB.
 // Keys are device-only, available after first unlock for background updates.
@@ -90,6 +99,7 @@ public func myakoGramArchiveClear(transaction: Transaction, accountId: Int64) ->
         guard status == errSecSuccess || status == errSecItemNotFound else { return false }
     }
     transaction.setPreferencesEntry(key: archiveKey, value: nil)
+    transaction.setPreferencesEntry(key: archiveDiagnosticsKey, value: nil)
     var empty = MyakoGramArchiveState()
     empty.enabled = false
     return myakoGramArchiveWrite(transaction: transaction, accountId: accountId, state: empty)
@@ -102,11 +112,19 @@ final class MyakoGramArchiveBatch {
     private let accountId: Int64
     private var state: MyakoGramArchiveState?
     private var changed = false
+    private var diagnostics = MyakoGramArchiveDiagnostics()
+    private var diagnosticsChanged = false
+    private var savedChanges: Int64 = 0
     init(transaction: Transaction, accountId: Int64) {
         self.transaction = transaction
         self.accountId = accountId
+        self.diagnostics = transaction.getPreferencesEntry(key: archiveDiagnosticsKey)?.get(MyakoGramArchiveDiagnostics.self) ?? MyakoGramArchiveDiagnostics()
         if transaction.getPreferencesEntry(key: archiveKey)?.get(ArchiveEnvelope.self)?.enabled == true {
             self.state = myakoGramArchiveRead(transaction: transaction, accountId: accountId)
+            if self.state == nil {
+                self.diagnostics.lastOutcome = "read-failed"
+                self.diagnosticsChanged = true
+            }
         } else {
             self.state = nil
         }
@@ -116,27 +134,35 @@ final class MyakoGramArchiveBatch {
               id.namespace == Namespaces.Message.Cloud,
               id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup || id.peerId.namespace == Namespaces.Peer.CloudChannel,
               let chat = state.chats[String(id.peerId.toInt64())] else { return }
+        self.diagnosticsChanged = true
+        self.diagnostics.lastOutcome = "outgoing"
+        let wasIncoming = self.transaction.getMessage(id)?.flags.contains(.Incoming) == true
+        if message.flags.contains(.Incoming) || wasIncoming { self.diagnostics.incomingUpdates &+= 1 }
         let forbidden = message.attributes.contains { $0 is AutoremoveTimeoutMessageAttribute || $0 is AutoclearTimeoutMessageAttribute }
         let peer = self.transaction.getPeer(id.peerId)
         let protectedPeer = (peer as? TelegramGroup)?.flags.contains(.copyProtectionEnabled) == true || (peer as? TelegramChannel)?.flags.contains(.copyProtectionEnabled) == true
         let index = state.records.firstIndex { $0.peerId == id.peerId.toInt64() && $0.messageId == id.id }
         if forbidden || message.flags.contains(.CopyProtected) || protectedPeer {
+            self.diagnostics.lastOutcome = forbidden ? "ephemeral" : "protected"
             if let index { state.records.remove(at: index); self.state = state; self.changed = true }
             return
         }
-        let wasIncoming = self.transaction.getMessage(id)?.flags.contains(.Incoming) == true
-        guard (message.flags.contains(.Incoming) || wasIncoming), !message.text.isEmpty,
-              !message.media.contains(where: { $0 is TelegramMediaAction }) else { return }
+        guard message.flags.contains(.Incoming) || wasIncoming else { return }
+        guard !message.text.isEmpty else { self.diagnostics.lastOutcome = "empty-text"; return }
+        guard !message.media.contains(where: { $0 is TelegramMediaAction }) else { self.diagnostics.lastOutcome = "service"; return }
+        self.diagnostics.lastOutcome = "unchanged"
         let version = MyakoGramArchiveVersion(text: message.text, observedAt: Date().timeIntervalSince1970)
         if let index {
             if state.records[index].versions.last?.text != message.text {
                 state.records[index].versions.append(version)
                 self.changed = true
+                self.savedChanges &+= 1
             }
         } else {
             let sender = message.authorId.flatMap { self.transaction.getPeer($0)?.debugDisplayTitle } ?? "—"
             state.records.append(MyakoGramArchiveRecord(peerId: id.peerId.toInt64(), messageId: id.id, sender: sender, chat: peer?.debugDisplayTitle ?? chat, sentAt: message.timestamp, threadId: message.threadId, versions: [version], deletedAt: nil))
             self.changed = true
+            self.savedChanges &+= 1
         }
         self.state = state
     }
@@ -148,6 +174,7 @@ final class MyakoGramArchiveBatch {
             if state.chats[String(record.peerId)] != nil && ids.contains(where: { $0.peerId.toInt64() == record.peerId && $0.namespace == Namespaces.Message.Cloud && $0.id == record.messageId }) {
                 state.records[index].deletedAt = now
                 self.changed = true
+                self.savedChanges &+= 1
             }
         }
         self.state = state
@@ -163,7 +190,21 @@ final class MyakoGramArchiveBatch {
         self.delete(messages)
     }
     func flush() {
-        if self.changed, let state { _ = myakoGramArchiveWrite(transaction: self.transaction, accountId: self.accountId, state: state) }
+        if self.changed, let state {
+            self.diagnosticsChanged = true
+            if myakoGramArchiveWrite(transaction: self.transaction, accountId: self.accountId, state: state) {
+                self.diagnostics.savedChanges &+= self.savedChanges
+                self.diagnostics.lastOutcome = "saved"
+                self.changed = false
+                self.savedChanges = 0
+            } else {
+                self.diagnostics.lastOutcome = "write-failed"
+            }
+        }
+        if self.diagnosticsChanged, let entry = PreferencesEntry(self.diagnostics) {
+            self.transaction.setPreferencesEntry(key: archiveDiagnosticsKey, value: entry)
+            self.diagnosticsChanged = false
+        }
     }
 }
 
@@ -179,4 +220,14 @@ public func myakoGramArchiveDeletedRecords(postbox: Postbox, accountId: Int64, p
         }
     }
     |> distinctUntilChanged
+}
+
+
+public func myakoGramArchiveScreenData(postbox: Postbox, accountId: Int64) -> Signal<(MyakoGramArchiveState?, MyakoGramArchiveDiagnostics), NoError> {
+    return postbox.preferencesView(keys: [archiveKey, archiveDiagnosticsKey])
+    |> mapToSignal { _ in
+        return postbox.transaction { transaction -> (MyakoGramArchiveState?, MyakoGramArchiveDiagnostics) in
+            return (myakoGramArchiveRead(transaction: transaction, accountId: accountId), transaction.getPreferencesEntry(key: archiveDiagnosticsKey)?.get(MyakoGramArchiveDiagnostics.self) ?? MyakoGramArchiveDiagnostics())
+        }
+    }
 }

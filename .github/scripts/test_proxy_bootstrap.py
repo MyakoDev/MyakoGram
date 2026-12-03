@@ -1,0 +1,86 @@
+"""Exercise production proxy parsing/merge helpers with model fixtures only.
+
+Does not connect to a proxy or bypass TLS; requires a Swift toolchain.
+"""
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SWIFT = shutil.which("swift")
+ROOT = Path(__file__).resolve().parents[2]
+
+@unittest.skipUnless(SWIFT, "Swift toolchain unavailable")
+class ProxyBootstrapTests(unittest.TestCase):
+    def test_ip_parsing_manual_preservation_and_fresh_probe_candidates(self):
+        source = (ROOT / "submodules/TelegramCore/Sources/Network/AutomaticProxyBootstrap.swift").read_text(encoding="utf-8")
+        helpers = source[source.index("private func automaticProxyHostIsIPAddress"):source.index("private func automaticProxyFetchSource")]
+        helpers += source[source.index("private func automaticProxyParseServers"):source.index("private func automaticProxySortedAvailableServers")]
+        fixture = r"""
+import Foundation
+private let automaticProxyStoredServerLimit = 40
+private let automaticProxyProbeServerLimit = 40
+struct ProxyServerSettings: Hashable {
+    enum Connection: Hashable { case mtp(secret: Data) }
+    let host: String
+    let port: Int32
+    let connection: Connection
+}
+struct ProxySettings {
+    var enabled = true
+    var servers: [ProxyServerSettings] = []
+    var activeServer: ProxyServerSettings? = nil
+    var automaticServers: [ProxyServerSettings] = []
+}
+struct MTProxySecret {
+    static func parse(_ s: String) -> MTProxySecret? { s == String(repeating: "0", count: 32) ? MTProxySecret() : nil }
+    func serialize() -> Data { Data(repeating: 0, count: 16) }
+}
+"""
+        assertions = r"""
+let secret = String(repeating: "0", count: 32)
+let ipURL = "https://t.me/proxy?server=1.2.3.4&port=443&secret=" + secret
+let domainURL = "tg://proxy?server=proxy.example.org&port=443&secret=" + secret
+assert(automaticProxyParseServers(ipURL).count == 1)
+assert(automaticProxyParseServers(domainURL).count == 1)
+assert(automaticProxyParseServers(ipURL + "\n" + ipURL).count == 1)
+for port in ["-2147483648", "-443", "0", "65536"] {
+    assert(automaticProxyParseServers("https://t.me/proxy?server=1.2.3.4&port=" + port + "&secret=" + secret).isEmpty)
+}
+func server(_ n: Int) -> ProxyServerSettings { ProxyServerSettings(host: "p\(n).example.org", port: 443, connection: .mtp(secret: Data(repeating: 0, count: 16))) }
+let manual = (0..<50).map { server($0) }
+let fresh = (100..<140).map { server($0) }
+let oldAutomatic = (200..<240).map { server($0) }
+var settings = ProxySettings()
+settings.servers = manual + oldAutomatic
+settings.automaticServers = oldAutomatic
+settings.activeServer = oldAutomatic[0]
+let merged = automaticProxyReconcileServers(settings: settings, automaticServers: fresh)
+assert(merged.enabled)
+assert(merged.activeServer == settings.activeServer)
+assert(manual.allSatisfy { merged.servers.contains($0) })
+assert(merged.servers.contains(oldAutomatic[0]))
+assert(!merged.servers.contains(oldAutomatic[1]))
+assert(fresh.allSatisfy { merged.servers.contains($0) })
+let overlap = automaticProxyReconcileServers(settings: settings, automaticServers: [manual[0]])
+assert(!overlap.automaticServers.contains(manual[0])) // manual ownership preserved
+settings.activeServer = automaticProxyParseServers(ipURL).first!
+let withIP = automaticProxyReconcileServers(settings: settings, automaticServers: fresh)
+assert(withIP.enabled && withIP.activeServer == settings.activeServer)
+let candidates = automaticProxyProbeCandidates(settings: settings, fetched: fresh)
+assert(candidates.count == 40)
+assert(candidates.first == settings.activeServer)
+assert(candidates.contains(fresh[0]))
+assert(candidates.contains(manual[0]))
+assert(Set(candidates).count == candidates.count)
+print("Proxy helper checks passed")
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "proxy-tests.swift"
+            path.write_text(fixture + helpers + assertions, encoding="utf-8")
+            result = subprocess.run([SWIFT, str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+if __name__ == "__main__":
+    unittest.main()

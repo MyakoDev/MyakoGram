@@ -37,14 +37,26 @@ class AutoclearTimeoutMessageAttribute {}
 class TelegramMediaAction {}
 enum StoreMessageId { case Id(MessageId), Partial }
 struct StoreMessage { var id: StoreMessageId; var attributes: [Any] = []; var flags: Flags = [.Incoming]; var text = "original"; var media: [Any] = []; var authorId: PeerId? = PeerId(3); var timestamp: Int32 = 123; var threadId: Int64? = nil }
-struct ValueBoxKey { init(_ s: String) {} }
+struct ValueBoxKey { let value: String; init(_ s: String) { self.value = s } }
 private struct ArchiveEnvelope: Codable { var enabled: Bool }
 private let archiveKey = ValueBoxKey("fixture")
-class Entry { func get<T: Decodable>(_ type: T.Type) -> T? { try? JSONDecoder().decode(type, from: Data("{\"enabled\":true}".utf8)) } }
-class Transaction { func getPeer(_ id: PeerId) -> Peer? { Peer() }; func getMessage(_ id: MessageId) -> StoreMessage? { nil }; func getPreferencesEntry(key: ValueBoxKey) -> Entry? { Entry() } }
+private let archiveDiagnosticsKey = ValueBoxKey("fixture-diagnostics")
+class PreferencesEntry {
+    let data: Data
+    init?<T: Encodable>(_ value: T?) { guard let value, let data = try? JSONEncoder().encode(value) else { return nil }; self.data = data }
+    func get<T: Decodable>(_ type: T.Type) -> T? { try? JSONDecoder().decode(type, from: data) }
+}
+class Transaction {
+    var values: [String: PreferencesEntry] = [archiveKey.value: PreferencesEntry(ArchiveEnvelope(enabled: true))!]
+    func getPeer(_ id: PeerId) -> Peer? { Peer() }
+    func getMessage(_ id: MessageId) -> StoreMessage? { nil }
+    func getPreferencesEntry(key: ValueBoxKey) -> PreferencesEntry? { values[key.value] }
+    func setPreferencesEntry(key: ValueBoxKey, value: PreferencesEntry?) { values[key.value] = value }
+}
+var writeSucceeds = true
 var persisted = MyakoGramArchiveState()
 func myakoGramArchiveRead(transaction: Transaction, accountId: Int64) -> MyakoGramArchiveState? { persisted }
-@discardableResult func myakoGramArchiveWrite(transaction: Transaction, accountId: Int64, state: MyakoGramArchiveState) -> Bool { persisted = state; return true }
+@discardableResult func myakoGramArchiveWrite(transaction: Transaction, accountId: Int64, state: MyakoGramArchiveState) -> Bool { guard writeSucceeds else { return false }; persisted = state; return true }
 """
         assertions = r"""
 let transaction = Transaction()
@@ -83,7 +95,23 @@ batch.capture(message); batch.flush(); assert(persisted.records.count == 1)
 persisted.enabled = false
 batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
 message.media = []; batch.capture(message); batch.flush(); assert(persisted.records.count == 1)
-print("Archive batch rules passed")
+// Failures are visible to the UI without discarding the previous archive.
+persisted.enabled = true
+writeSucceeds = false
+message.text = "unsaved text"
+batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
+batch.capture(message); batch.flush()
+let failure = transaction.getPreferencesEntry(key: archiveDiagnosticsKey)!.get(MyakoGramArchiveDiagnostics.self)!
+assert(failure.lastOutcome == "write-failed")
+assert(persisted.records.count == 1)
+writeSucceeds = true
+batch.flush()
+let success = transaction.getPreferencesEntry(key: archiveDiagnosticsKey)!.get(MyakoGramArchiveDiagnostics.self)!
+assert(success.lastOutcome == "saved")
+assert(persisted.records.count == 2)
+batch.flush()
+assert(transaction.getPreferencesEntry(key: archiveDiagnosticsKey)!.get(MyakoGramArchiveDiagnostics.self) == success)
+print("Archive batch rules and failure reporting passed")
 """
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "archive-tests.swift"

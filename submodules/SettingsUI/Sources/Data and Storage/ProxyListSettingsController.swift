@@ -641,16 +641,8 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
     
     let signal = combineLatest(updatedPresentationData, statePromise.get(), proxySettings.get(), experimentalUISettings.get(), statusesContext.statuses(), network.connectionStatus)
     |> map { presentationData, state, proxySettings, experimentalUISettings, statuses, connectionStatus -> (ItemListControllerState, (ItemListNodeState, Any)) in
-        if proxySettings.enabled && proxySettings.autoConnectOnLaunch, let bestServer = proxySettingsBestServer(proxySettings: proxySettings, statuses: statuses), proxySettings.activeServer != bestServer {
-            let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
-                var current = current
-                guard current.enabled && current.autoConnectOnLaunch else {
-                    return current
-                }
-                current.activeServer = bestServer
-                return current
-            }).start()
-        }
+        // Connection ownership stays in AutomaticProxyBootstrap. Rendering this
+        // screen must not switch servers independently on every RTT update.
         
         var leftNavigationButton: ItemListNavigationButton?
         if case .modal = mode {
