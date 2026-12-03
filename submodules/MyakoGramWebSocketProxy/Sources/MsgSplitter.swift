@@ -91,7 +91,17 @@ public final class MsgSplitter {
 
     private func nextIntermediate(offset: Int, avail: Int) -> Int? {
         if avail < 4 { return nil }
-        let payloadLen = Int((UInt32(plainBuf[offset]) | (UInt32(plainBuf[offset + 1]) << 8) | (UInt32(plainBuf[offset + 2]) << 16) | (UInt32(plainBuf[offset + 3]) << 24)) & 0x7FFF_FFFF)
+        // Keep byte conversion, shifts and masking separate: the Swift type
+        // checker otherwise exhausts its expression budget on Data subscripts.
+        let byte0: UInt32 = UInt32(plainBuf[offset])
+        let byte1: UInt32 = UInt32(plainBuf[offset + 1])
+        let byte2: UInt32 = UInt32(plainBuf[offset + 2])
+        let byte3: UInt32 = UInt32(plainBuf[offset + 3])
+        var length: UInt32 = byte0
+        length |= byte1 << 8
+        length |= byte2 << 16
+        length |= byte3 << 24
+        let payloadLen = Int(length & UInt32(0x7FFF_FFFF))
         if payloadLen <= 0 { return 0 }
         if payloadLen > ProtocolConstants.maximumPacketLength { return 0 }
         let packetLen = 4 + payloadLen

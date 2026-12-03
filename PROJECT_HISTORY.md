@@ -371,3 +371,15 @@
 - Звонки: submodules/TelegramCore/Sources/State/CallSessionManager.swift; submodules/TelegramCallsUI/Sources/PresentationCallManager.swift; submodules/TelegramUIPreferences/Sources/ExperimentalUISettings.swift; submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift.
 - Архив: submodules/TelegramCore/Sources/Settings/MyakoGramMessageArchive.swift; submodules/SettingsUI/Sources/MyakoGramMessageArchiveController.swift; submodules/TelegramUI/Sources/MyakoGramArchivedChatItem.swift.
 - Проверки/документация: .github/scripts/{test_message_archive.py,test_proxy_bootstrap.py,test_local_websocket_proxy.py,test_language_recognition.py}; .github/workflows/build.yml; AGENTS.md; PROJECT_HISTORY.md.
+
+
+### Публикация и результат единственного запуска №12 — 04.12.2026
+
+Коммит c00498e8bdf22bb7624208eac146ec0764a703a0 (33 файла) отправлен в origin/master. Отправлен один workflow_dispatch с use_bazel_cache=true: https://github.com/MyakoDev/MyakoGram/actions/runs/47214032766 . SHA запуска подтверждён через API. Запуск завершился failure на предварительных Swift-проверках, до Restore/Warm/Save cache и до Build IPA; кэш не удалялся и не перезаписывался.
+
+На macOS действительно прошли Swift-тесты автоформатирования, профиля APNs, правил архива (включая общий режим/исключения/миграцию) и выбора прокси (включая локальный приоритет и запрет fallback). Это проверки с моделями для Core, а не тест полного клиента/iPhone. Новые crypto/fragmentation и iPhoneOS SDK typecheck остановились на одной причине: Swift не смог проверить типы составного выражения чтения длины пакета в MsgSplitter.swift:94 за отведённый бюджет. Выполнение NIST/handshake и параллельного NaturalLanguage не подтверждено; тест языка не дошёл до запуска. Новый IPA не создан.
+
+Выражение чтения UInt32 заменено на отдельные явно типизированные байты, сдвиги и маску, без изменения формата или возврата небезопасного невыравненного load. Исправление проверяется локально и публикуется по действующему разрешению commit/push. Повторный запуск требует нового разрешения: один выделенный запуск уже использован. Полноценная проверка типов исправленного модуля и остальных модулей клиента ещё не завершена.
+
+
+Пользователь прислал скриншот той же ошибки из №12 и отдельно разрешил исправление и один новый запуск. Исправление MsgSplitter и запись результата №12 публикуются перед этим новым запуском. Последняя локальная проверка после исправления: 11 тестов прошли, 7 Apple/Swift проверок пропущены, синтаксис файла и git diff --check прошли. Повторный swiftc с iOS SDK будет выполнен в разрешённом новом CI; успех ещё не заявляется.
