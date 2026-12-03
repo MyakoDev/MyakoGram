@@ -256,6 +256,8 @@ private func mappedInsertEntries(context: AccountContext, chatLocation: ChatLoca
                 return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatUnreadItem(index: entry.entry.index, presentationData: presentationData, controllerInteraction: controllerInteraction, context: context), directionHint: entry.directionHint)
             case let .ReplyCountEntry(_, isComments, count, presentationData):
                 return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatReplyCountItem(index: entry.entry.index, isComments: isComments, count: count, presentationData: presentationData, context: context, controllerInteraction: controllerInteraction), directionHint: entry.directionHint)
+            case let .ArchivedEntry(record, presentationData):
+                return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: MyakoGramArchivedChatItem(record: record, data: presentationData), directionHint: entry.directionHint)
             case let .ChatInfoEntry(data, presentationData):
                 let item: ListViewItem
                 switch data {
@@ -311,6 +313,8 @@ private func mappedUpdateEntries(context: AccountContext, chatLocation: ChatLoca
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatUnreadItem(index: entry.entry.index, presentationData: presentationData, controllerInteraction: controllerInteraction, context: context), directionHint: entry.directionHint)
             case let .ReplyCountEntry(_, isComments, count, presentationData):
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatReplyCountItem(index: entry.entry.index, isComments: isComments, count: count, presentationData: presentationData, context: context, controllerInteraction: controllerInteraction), directionHint: entry.directionHint)
+            case let .ArchivedEntry(record, presentationData):
+                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: MyakoGramArchivedChatItem(record: record, data: presentationData), directionHint: entry.directionHint)
             case let .ChatInfoEntry(data, presentationData):
                 let item: ListViewItem
                 switch data {
@@ -1825,6 +1829,12 @@ public final class ChatHistoryListNodeImpl: ListViewImpl, ChatHistoryNode, ChatH
             stopHistoryViewUpdates = .single(false)
         }
         
+        let archivedRecords: Signal<[MyakoGramArchiveRecord], NoError>
+        if let peerId = chatLocation.peerId {
+            archivedRecords = myakoGramArchiveDeletedRecords(postbox: context.account.postbox, accountId: context.account.peerId.toInt64(), peerId: peerId)
+        } else {
+            archivedRecords = .single([])
+        }
         let historyViewUpdateValue = historyViewUpdate
         historyViewUpdate = stopHistoryViewUpdates |> mapToSignal { value in
             if value {
@@ -1838,7 +1848,7 @@ public final class ChatHistoryListNodeImpl: ListViewImpl, ChatHistoryNode, ChatH
         var measure_isFirstTime = true
         let messageViewQueue = Queue.mainQueue()
         let historyViewTransitionDisposable = (combineLatest(queue: messageViewQueue,
-            historyViewUpdate |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_historyViewUpdate"),
+            combineLatest(historyViewUpdate, archivedRecords) |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_historyViewUpdate"),
             self.chatPresentationDataPromise.get() |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_chatPresentationData"),
             selectedMessages |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_selectedMessages"),
             updatingMedia |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_updatingMedia"),
@@ -1864,6 +1874,8 @@ public final class ChatHistoryListNodeImpl: ListViewImpl, ChatHistoryNode, ChatH
             deviceContactsNumbers |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_deviceContactsNumbers"),
             contentSettings |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_contentSettings")
         ) |> debug_measureTimeToFirstEvent(label: "chatHistoryNode_firstChatHistoryTransition")).startStrict(next: { [weak self] update, chatPresentationData, selectedMessages, updatingMedia, networkType, preferredStoryHighQuality, animatedEmojiStickers, additionalAnimatedEmojiStickers, customChannelDiscussionReadState, customThreadOutgoingReadState, availableReactions, availableMessageEffects, savedMessageTags, defaultReaction, accountPeer, suggestAudioTranscription, promises, topicAuthorId, translationState, maxReadStoryId, recommendedChannels, audioTranscriptionTrial, chatThemes, deviceContactsNumbers, contentSettings in
+            let archivedRecords = update.1
+            let update = update.0
             let (historyAppearsCleared, pendingUnpinnedAllMessages, pendingRemovedMessages, currentlyPlayingMessageIdAndType, scrollToMessageId, chatHasBots, allAdMessages) = promises
             
             if measure_isFirstTime {
@@ -2117,7 +2129,7 @@ public final class ChatHistoryListNodeImpl: ListViewImpl, ChatHistoryNode, ChatH
                 }
                                 
                 let previousChatHistoryEntriesForViewState = chatHistoryEntriesForViewState.with({ $0 })
-                let (filteredEntries, updatedChatHistoryEntriesForViewState) = chatHistoryEntriesForView(
+                let (baseFilteredEntries, updatedChatHistoryEntriesForViewState) = chatHistoryEntriesForView(
                     currentState: previousChatHistoryEntriesForViewState,
                     context: context,
                     location: chatLocation,
@@ -2145,6 +2157,19 @@ public final class ChatHistoryListNodeImpl: ListViewImpl, ChatHistoryNode, ChatH
                     dynamicAdMessages: allAdMessages.opportunistic,
                     isMusicPlaylist:  isMusicPlaylist
                 )
+                var filteredEntries = baseFilteredEntries
+                if mode == .bubbles, subject == nil, !historyAppearsCleared {
+                    let existingIds = Set(view.entries.map { $0.message.id })
+                    let lower = view.earlierId == nil ? nil : view.entries.first?.message.index
+                    let upper = view.laterId == nil ? nil : view.entries.last?.message.index
+                    let candidates = archivedRecords.filter { record in
+                        guard record.threadId == chatLocation.threadId else { return false }
+                        let entry = ChatHistoryEntry.ArchivedEntry(record, chatPresentationData)
+                        return !existingIds.contains(entry.index.id) && (lower == nil || entry.index >= lower!) && (upper == nil || entry.index <= upper!)
+                    }
+                    for record in candidates { filteredEntries.append(.ArchivedEntry(record, chatPresentationData)) }
+                    if !candidates.isEmpty { filteredEntries.sort() }
+                }
                 let lastHeaderId = filteredEntries.last.flatMap { listMessageDateHeaderId(timestamp: $0.index.timestamp) } ?? 0
                 let processedView = ChatHistoryView(originalView: view, filteredEntries: filteredEntries, associatedData: associatedData, lastHeaderId: lastHeaderId, id: id, locationInput: update.2, ignoreMessagesInTimestampRange: update.3, ignoreMessageIds: update.4)
                 let previousValueAndVersion = previousView.swap((processedView, update.1, selectedMessages, allAdMessages.version))

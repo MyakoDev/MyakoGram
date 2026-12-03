@@ -56,9 +56,12 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
     case UnreadEntry(MessageIndex, ChatPresentationData)
     case ReplyCountEntry(MessageIndex, Bool, Int, ChatPresentationData)
     case ChatInfoEntry(ChatInfoData, ChatPresentationData)
+    case ArchivedEntry(MyakoGramArchiveRecord, ChatPresentationData)
     
     public var stableId: UInt64 {
         switch self {
+        case let .ArchivedEntry(record, _):
+            return (UInt64(8) << 40) | UInt64(UInt32(bitPattern: record.messageId))
         case let .MessageEntry(message, _, _, _, _, attributes):
             let type: UInt64
             switch attributes.contentTypeHint {
@@ -88,6 +91,8 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
     
     public var index: MessageIndex {
         switch self {
+        case let .ArchivedEntry(record, _):
+            return MessageIndex(id: MessageId(peerId: PeerId(record.peerId), namespace: Namespaces.Message.Cloud, id: record.messageId), timestamp: record.sentAt)
         case let .MessageEntry(message, _, _, _, _, _):
             return message.index
         case let .MessageGroupEntry(_, messages, _):
@@ -108,6 +113,7 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
     
     public var firstIndex: MessageIndex {
         switch self {
+            case .ArchivedEntry: return self.index
             case let .MessageEntry(message, _, _, _, _, _):
                 return message.index
             case let .MessageGroupEntry(_, messages, _):
@@ -128,6 +134,7 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
     
     public var timestamp: Int32? {
         switch self {
+        case let .ArchivedEntry(record, _): return record.sentAt
         case let .MessageEntry(message, _, _, _, _, _):
             return message.timestamp
         case let .MessageGroupEntry(_, messages, _):
@@ -139,6 +146,9 @@ public enum ChatHistoryEntry: Identifiable, Comparable {
 
     public static func ==(lhs: ChatHistoryEntry, rhs: ChatHistoryEntry) -> Bool {
         switch lhs {
+            case let .ArchivedEntry(record, data):
+                if case let .ArchivedEntry(otherRecord, otherData) = rhs { return record == otherRecord && data === otherData }
+                return false
             case let .MessageEntry(lhsMessage, lhsPresentationData, lhsRead, _, lhsSelection, lhsAttributes):
                 switch rhs {
                     case let .MessageEntry(rhsMessage, rhsPresentationData, rhsRead, _, rhsSelection, rhsAttributes) where lhsMessage.index == rhsMessage.index && lhsMessage.flags == rhsMessage.flags && lhsRead == rhsRead:

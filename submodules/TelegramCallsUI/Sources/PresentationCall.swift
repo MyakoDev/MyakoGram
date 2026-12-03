@@ -50,6 +50,7 @@ public final class PresentationCallImpl: PresentationCall {
     public private(set) var sharedAudioContext: SharedCallAudioContext?
     
     private var sessionState: CallSession?
+    private var myakoGramDiagnosticState: String?
     private var callContextState: OngoingCallContextState?
     private var ongoingContext: OngoingCallContext?
     private var conferenceCallContext: PresentationGroupCallImpl?
@@ -574,6 +575,40 @@ public final class PresentationCallImpl: PresentationCall {
     }
     
     private func updateSessionState(sessionState: CallSession, callContextState: OngoingCallContextState?, reception: Int32?, audioSessionControl: ManagedAudioSessionControl?) {
+        // Only fixed stage names: never interpolate CallSessionState, which
+        // contains the encryption key and relay credentials.
+        let stage: String
+        switch sessionState.state {
+        case .ringing: stage = "ringing"
+        case .accepting: stage = "key-exchange-incoming"
+        case .requesting: stage = "requesting-or-confirming"
+        case .active: stage = "key-exchange-complete"
+        case .switchedToConference: stage = "conference"
+        case .dropping: stage = "dropping"
+        case .terminated: stage = "terminated"
+        }
+        let transport: String
+        switch callContextState?.state {
+        case .initializing?: transport = "initializing"
+        case .connected?: transport = "connected"
+        case .reconnecting?: transport = "reconnecting"
+        case .failed?: transport = "failed"
+        case nil: transport = "not-started"
+        }
+        let proxy: String
+        if let server = self.proxyServer {
+            switch server.connection {
+            case .socks5: proxy = "socks5"
+            case .mtp: proxy = "mtproto-not-supported-for-media"
+            }
+        } else {
+            proxy = "direct"
+        }
+        let diagnostic = "\(stage); transport=\(transport); audio-session=\(audioSessionControl != nil); media-proxy=\(proxy); tcp-only=\(self.forceTcpCalls)"
+        if self.myakoGramDiagnosticState != diagnostic {
+            self.myakoGramDiagnosticState = diagnostic
+            Logger.shared.log("MyakoGramCall", diagnostic)
+        }
         if self.isMovedToConference {
             return
         }

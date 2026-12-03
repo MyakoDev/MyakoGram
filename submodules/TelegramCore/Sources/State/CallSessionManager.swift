@@ -1094,10 +1094,12 @@ private final class CallSessionManagerContext {
                     switch context.state {
                         case let .requested(_, accessHash, a, gA, config, _):
                             let p = config.p.makeData()
-                            if !MTCheckIsSafeGAOrB(self.network.encryptionProvider, gA, p) {
+                            guard MTCheckIsSafeGAOrB(self.network.encryptionProvider, gB.makeData(), p),
+                                  var key = MTExp(self.network.encryptionProvider, gB.makeData(), a, p) else {
+                                Logger.shared.log("MyakoGramCall", "Rejected invalid remote DH value")
                                 self.drop(internalId: internalId, reason: .disconnect, debugLog: .single(nil))
+                                return
                             }
-                            var key = MTExp(self.network.encryptionProvider, gB.makeData(), a, p)!
                             
                             if key.count > 256 {
                                 key.count = 256

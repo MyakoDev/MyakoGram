@@ -1,0 +1,175 @@
+import Foundation
+import UIKit
+import Display
+import SwiftSignalKit
+import Postbox
+import TelegramCore
+import TelegramPresentationData
+import ItemListUI
+import AccountContext
+import AlertUI
+
+private struct ArchiveScreenState: Equatable {
+    var archive: MyakoGramArchiveState?
+    var query = ""
+    var limit = 50
+}
+private final class ArchiveArguments {
+    var toggle: (Bool) -> Void = { _ in }
+    var select: () -> Void = {}
+    var remove: (String) -> Void = { _ in }
+    var clear: () -> Void = {}
+    var search: (String) -> Void = { _ in }
+    var more: () -> Void = {}
+    var open: (MyakoGramArchiveRecord) -> Void = { _ in }
+}
+private enum ArchiveEntry: ItemListNodeEntry {
+    case enabled(Bool)
+    case info(String)
+    case add(String)
+    case chat(Int, String, String)
+    case search(String, String)
+    case record(Int, MyakoGramArchiveRecord, String)
+    case more(String)
+    case clear(String)
+    var section: ItemListSectionId {
+        switch self { case .enabled, .info: return 0; case .add, .chat: return 1; case .search, .record, .more: return 2; case .clear: return 3 }
+    }
+    var stableId: Int32 {
+        switch self {
+        case .enabled: return 0
+        case .info: return 1
+        case .add: return 2
+        case let .chat(index, _, _): return 3 + Int32(index)
+        case .search: return 100000
+        case let .record(index, _, _): return 100001 + Int32(index)
+        case .more: return 2000000000
+        case .clear: return 2000000001
+        }
+    }
+    static func < (lhs: ArchiveEntry, rhs: ArchiveEntry) -> Bool { return lhs.stableId < rhs.stableId }
+    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+        let a = arguments as! ArchiveArguments
+        switch self {
+        case let .enabled(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: archiveRussian(presentationData.strings) ? "Архивирование" : "Archiving", value: value, sectionId: self.section, style: .blocks, updated: a.toggle)
+        case let .info(text): return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: self.section)
+        case let .add(title): return ItemListDisclosureItem(presentationData: presentationData, title: title, label: "", sectionId: self.section, style: .blocks, action: a.select)
+        case let .chat(_, id, title): return ItemListDisclosureItem(presentationData: presentationData, title: title, label: "✓", sectionId: self.section, style: .blocks, action: { a.remove(id) })
+        case let .search(query, placeholder):
+            return ItemListSingleLineInputItem(presentationData: presentationData, title: NSAttributedString(string: ""), text: query, placeholder: placeholder, sectionId: self.section, textUpdated: a.search, action: {})
+        case let .record(_, record, label):
+            return ItemListDisclosureItem(presentationData: presentationData, title: String((record.versions.last?.text ?? "").prefix(100)), label: label, sectionId: self.section, style: .blocks, action: { a.open(record) })
+        case let .more(title): return ItemListDisclosureItem(presentationData: presentationData, title: title, label: "", sectionId: self.section, style: .blocks, action: a.more)
+        case let .clear(title): return ItemListDisclosureItem(presentationData: presentationData, title: title, label: "", sectionId: self.section, style: .blocks, action: a.clear)
+        }
+    }
+}
+private func archiveRussian(_ strings: PresentationStrings) -> Bool { return strings.primaryComponent.languageCode.lowercased().hasPrefix("ru") }
+
+public func myakoGramMessageArchiveController(context: AccountContext) -> ViewController {
+    let accountId = context.account.peerId.toInt64()
+    let value = Atomic(value: ArchiveScreenState(archive: nil))
+    let promise = ValuePromise(ArchiveScreenState(archive: nil), ignoreRepeated: true)
+    var present: ((ViewController) -> Void)?
+    var push: ((ViewController) -> Void)?
+    func refresh() {
+        let _ = (context.account.postbox.transaction { myakoGramArchiveRead(transaction: $0, accountId: accountId) }
+        |> deliverOnMainQueue).start(next: { state in
+            promise.set(value.modify { current in var current = current; current.archive = state; return current })
+        })
+    }
+    func update(_ f: @escaping (inout MyakoGramArchiveState) -> Void) {
+        let _ = (context.account.postbox.transaction { transaction -> Bool in
+            guard var state = myakoGramArchiveRead(transaction: transaction, accountId: accountId) else { return false }
+            f(&state)
+            return myakoGramArchiveWrite(transaction: transaction, accountId: accountId, state: state)
+        } |> deliverOnMainQueue).start(next: { success in
+            if !success {
+                let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+                present?(textAlertController(context: context, title: nil, text: archiveRussian(strings) ? "Не удалось открыть или сохранить защищённый архив. Данные не перезаписаны." : "Could not open or save the protected archive. Existing data was preserved.", actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]))
+            }
+            refresh()
+        })
+    }
+    func confirm(_ text: String, action: @escaping () -> Void) {
+        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+        present?(textAlertController(context: context, title: archiveRussian(strings) ? "Архив сообщений" : "Message Archive", text: text, actions: [TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: action)]))
+    }
+    let a = ArchiveArguments()
+    a.toggle = { enabled in update { $0.enabled = enabled } }
+    a.select = {
+        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+        let selector = context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(context: context, filter: [.excludeSecretChats, .excludeSavedMessages, .doNotSearchMessages], hasContactSelector: false, title: archiveRussian(strings) ? "Выберите чат" : "Choose Chat"))
+        selector.peerSelected = { [weak selector] peer, _ in
+            selector?.dismiss()
+            guard peer.id.namespace != Namespaces.Peer.SecretChat else { return }
+            confirm(archiveRussian(strings) ? "Подтверждаю согласие участников этого чата на локальное сохранение полученных текстов и предыдущих версий после правок или удаления. Архивирование начнётся только с новых обновлений. Нажмите на добавленный чат, чтобы отозвать согласие и удалить его архив." : "I confirm that participants consent to keeping received text and earlier versions locally after edits or deletion. Only new updates will be archived. Tap the selected chat to revoke consent and remove its archive.", action: {
+                update { $0.chats[String(peer.id.toInt64())] = peer.debugDisplayTitle }
+            })
+        }
+        push?(selector)
+    }
+    a.remove = { id in update { state in
+        state.chats.removeValue(forKey: id)
+        state.records.removeAll { String($0.peerId) == id }
+    } }
+    a.clear = {
+        let ru = archiveRussian(context.sharedContext.currentPresentationData.with { $0 }.strings)
+        confirm(ru ? "Полностью очистить архив, отключить запись и удалить согласия чатов? Это действие нельзя отменить." : "Clear all archived text, disable recording and remove chat consent? This cannot be undone.", action: {
+            let _ = (context.account.postbox.transaction { myakoGramArchiveClear(transaction: $0, accountId: accountId) } |> deliverOnMainQueue).start(next: { success in
+                if !success {
+                    let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+                    present?(textAlertController(context: context, title: nil, text: ru ? "Не удалось очистить защищённый архив. Повторите после разблокировки устройства." : "Could not clear the protected archive. Unlock the device and try again.", actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]))
+                }
+                refresh()
+            })
+        })
+    }
+    a.search = { query in promise.set(value.modify { state in var state = state; state.query = query; state.limit = 50; return state }) }
+    a.more = { promise.set(value.modify { state in var state = state; state.limit += 50; return state }) }
+    a.open = { record in
+        push?(myakoGramArchiveRecordController(context: context, record: record))
+    }
+    refresh()
+    let signal = combineLatest(context.sharedContext.presentationData, promise.get()) |> deliverOnMainQueue
+    |> map { data, state -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let ru = archiveRussian(data.strings)
+        let archive = state.archive ?? MyakoGramArchiveState()
+        var entries: [ArchiveEntry] = [.enabled(archive.enabled), .info(ru ? "Только полученные обычные тексты из выбранных чатов с согласием участников. Секретные, временные и защищённые сообщения исключены. Хранение зашифровано на устройстве; ключ не переносится на другое устройство. Время правки и удаления — время получения обновления клиентом. Выключение останавливает запись, старые записи доступны до очистки." : "Received ordinary text from selected chats with participant consent only. Secret, disappearing and protected messages are excluded. Encrypted on this device; the key cannot migrate to another device. Edit/deletion times indicate when this client received an update. Disabling stops recording; existing entries remain until cleared."), .add(ru ? "Добавить чат с согласием" : "Add Chat with Consent")]
+        if state.archive == nil { entries[1] = .info(ru ? "Архив загружается или недоступен. Разблокируйте устройство и откройте раздел снова." : "Archive is loading or unavailable. Unlock the device and reopen this screen.") }
+        for (index, chat) in archive.chats.sorted(by: { $0.value < $1.value }).enumerated() { entries.append(.chat(index, chat.key, chat.value)) }
+        entries.append(.search(state.query, ru ? "Поиск по тексту, имени и чату" : "Search text, sender and chat"))
+        let records = archive.records.filter { record in state.query.isEmpty || ([record.sender, record.chat] + record.versions.map { $0.text }).contains { $0.localizedCaseInsensitiveContains(state.query) } }.sorted { ($0.deletedAt ?? $0.versions.last?.observedAt ?? 0) > ($1.deletedAt ?? $1.versions.last?.observedAt ?? 0) }
+        for (index, record) in records.prefix(state.limit).enumerated() { entries.append(.record(index, record, record.chat)) }
+        if records.count > state.limit { entries.append(.more(ru ? "Показать ещё" : "Show More")) }
+        entries.append(.clear(ru ? "Полностью очистить архив" : "Clear Entire Archive"))
+        entries.sort()
+        return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(ru ? "Архив сообщений" : "Message Archive"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back), animateChanges: false), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks, animateChanges: false), a))
+    }
+    let controller = ItemListController(context: context, state: signal)
+    present = { [weak controller] in controller?.present($0, in: .window(.root)) }
+    push = { [weak controller] in controller?.push($0) }
+    return controller
+}
+
+private func myakoGramArchiveRecordController(context: AccountContext, record: MyakoGramArchiveRecord) -> ViewController {
+    let signal = context.sharedContext.presentationData |> map { data -> (ItemListControllerState, (ItemListNodeState, Any)) in
+        let ru = archiveRussian(data.strings)
+        let formatter = DateFormatter(); formatter.dateStyle = .medium; formatter.timeStyle = .medium
+        var texts = ["\(record.sender) · \(record.chat)", (ru ? "Отправлено: " : "Sent: ") + formatter.string(from: Date(timeIntervalSince1970: Double(record.sentAt)))]
+        if let deleted = record.deletedAt { texts.append((ru ? "Удаление замечено: " : "Deletion observed: ") + formatter.string(from: Date(timeIntervalSince1970: deleted))) }
+        texts.append(contentsOf: record.versions.map { formatter.string(from: Date(timeIntervalSince1970: $0.observedAt)) + "\n" + $0.text })
+        let entries = texts.enumerated().map { ArchiveDetailEntry(index: Int32($0.offset), text: $0.element) }
+        return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(ru ? "История сообщения" : "Message History"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks), ArchiveArguments()))
+    }
+    return ItemListController(context: context, state: signal)
+}
+private struct ArchiveDetailEntry: ItemListNodeEntry {
+    let index: Int32
+    let text: String
+    var stableId: Int32 { return index }
+    var section: ItemListSectionId { return index }
+    static func < (lhs: Self, rhs: Self) -> Bool { return lhs.index < rhs.index }
+    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem { return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: section) }
+}

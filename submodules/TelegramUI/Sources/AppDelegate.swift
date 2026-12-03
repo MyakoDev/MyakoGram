@@ -561,12 +561,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 CallSessionManagerImplementationVersion(version: version, supportsVideo: supportsVideo)
             },
             appData: self.regularDeviceToken.get() |> map { token in
-                let tokenEnvironment: String
-                #if DEBUG
-                tokenEnvironment = "sandbox"
-                #else
-                tokenEnvironment = "production"
-                #endif
+                let tokenEnvironment = myakoGramCurrentPushEnvironment == "development" ? "sandbox" : "production"
                 
                 let data = buildConfig.bundleData(withAppToken: token, tokenType: "apns", tokenEnvironment: tokenEnvironment, signatureDict: signatureDict)
                 if let data = data, let _ = String(data: data, encoding: .utf8) {
@@ -1593,7 +1588,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             
             Logger.shared.log("App \(self.episodeId)", "Executing low-impact cache reindex in foreground")
             let _ = self.runCacheReindexTasks(lowImpact: true, completion: {
-                Logger.shared.log("App \(self.episodeId)", "Executing low-impact cache reindex in foreground — done")
+                Logger.shared.log("App \(self.episodeId)", "Executing low-impact cache reindex in foreground вЂ” done")
             })
         }
         
@@ -1881,12 +1876,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        Logger.shared.log("App \(self.episodeId)", "register for notifications: didRegisterForRemoteNotificationsWithDeviceToken (deviceToken: \(hexString(deviceToken)))")
+        Logger.shared.log("App \(self.episodeId)", "APNs registration succeeded; profile environment: \(myakoGramCurrentPushEnvironment ?? "unavailable")")
         self.notificationTokenPromise.set(.single(deviceToken))
     }
     
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        Logger.shared.log("App \(self.episodeId)", "register for notifications: didFailToRegisterForRemoteNotificationsWithError (error: \(error))")
+        Logger.shared.log("App \(self.episodeId)", "APNs registration failed; domain: \((error as NSError).domain), code: \((error as NSError).code); profile environment: \(myakoGramCurrentPushEnvironment ?? "unavailable")")
     }
     
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
@@ -1958,7 +1953,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     public func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
         if #available(iOS 9.0, *) {
             if case PKPushType.voIP = type {
-                Logger.shared.log("App \(self.episodeId)", "pushRegistry credentials: \(credentials.token as NSData)")
+                Logger.shared.log("App \(self.episodeId)", "PushKit token received")
                 
                 self.voipTokenPromise.set(.single(credentials.token))
             }
@@ -1966,13 +1961,13 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     public func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType, completion: @escaping () -> Void) {
-        Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry didReceiveIncomingPushWith \(payload.dictionaryPayload)")
+        Logger.shared.log("App \(self.episodeId) PushRegistry", "PushKit notification received")
         
         self.pushRegistryImpl(registry, didReceiveIncomingPushWith: payload, for: type, completion: completion)
     }
     
     public func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType) {
-        Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry didReceiveIncomingPushWith \(payload.dictionaryPayload)")
+        Logger.shared.log("App \(self.episodeId) PushRegistry", "PushKit notification received")
         
         self.pushRegistryImpl(registry, didReceiveIncomingPushWith: payload, for: type, completion: {})
     }
@@ -2168,7 +2163,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0)
                 
                 if case PKPushType.voIP = type {
-                    Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry payload: \(payload.dictionaryPayload)")
+                    Logger.shared.log("App \(self.episodeId) PushRegistry", "PushKit payload processed")
                     sharedApplicationContext.notificationManager.addNotification(payload.dictionaryPayload)
                 }
             })
@@ -2265,7 +2260,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 sharedApplicationContext.wakeupManager.allowBackgroundTimeExtension(timeout: 2.0)
                 
                 if case PKPushType.voIP = type {
-                    Logger.shared.log("App \(self.episodeId) PushRegistry", "pushRegistry payload: \(payload.dictionaryPayload)")
+                    Logger.shared.log("App \(self.episodeId) PushRegistry", "PushKit payload processed")
                     sharedApplicationContext.notificationManager.addNotification(payload.dictionaryPayload)
                 }
             })
@@ -2876,7 +2871,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             if let context = self.contextValue {
                 if let accountId = accountId, context.context.account.id != accountId || notification.request.content.userInfo["url"] != nil {
                     completionHandler([.alert])
+                } else {
+                    // The active account uses the existing in-app notification UI.
+                    completionHandler([])
                 }
+            } else {
+                completionHandler([])
             }
         })
     }

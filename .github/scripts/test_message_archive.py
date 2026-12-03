@@ -1,0 +1,95 @@
+"""Exercise the production archive batch with minimal Telegram model fixtures.
+
+This checks selection/version/delete rules, not Keychain, AES or UIKit.
+"""
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SWIFT = shutil.which("swift")
+ROOT = Path(__file__).resolve().parents[2]
+
+@unittest.skipUnless(SWIFT, "Swift toolchain unavailable")
+class ArchiveTests(unittest.TestCase):
+    def test_batch_consent_versions_deletion_and_exclusions(self):
+        source = (ROOT / "submodules/TelegramCore/Sources/Settings/MyakoGramMessageArchive.swift").read_text(encoding="utf-8")
+        models = source[source.index("public struct MyakoGramArchiveVersion"):source.index("private struct ArchiveEnvelope")]
+        batch = source[source.index("final class MyakoGramArchiveBatch"):source.index("// A live local projection.")]
+        fixture = r"""
+import Foundation
+public struct PeerId: Equatable {
+    var namespace: Int32
+    var value: Int64
+    init(_ value: Int64) { self.namespace = 0; self.value = value }
+    init(namespace: Int32, value: Int64) { self.namespace = namespace; self.value = value }
+    func toInt64() -> Int64 { value }
+}
+struct MessageId { var peerId: PeerId; var namespace: Int32; var id: Int32 }
+enum Namespaces { enum Message { static let Cloud: Int32 = 0 }; enum Peer { static let CloudUser: Int32 = 0; static let CloudGroup: Int32 = 1; static let CloudChannel: Int32 = 2 } }
+struct Flags: OptionSet { let rawValue: Int; static let Incoming = Flags(rawValue: 1); static let CopyProtected = Flags(rawValue: 2); static let copyProtectionEnabled = Flags(rawValue: 4) }
+class Peer { var debugDisplayTitle: String { "Sender / Chat" } }
+class TelegramGroup: Peer { var flags: Flags = [] }
+class TelegramChannel: Peer { var flags: Flags = [] }
+class AutoremoveTimeoutMessageAttribute {}
+class AutoclearTimeoutMessageAttribute {}
+class TelegramMediaAction {}
+enum StoreMessageId { case Id(MessageId), Partial }
+struct StoreMessage { var id: StoreMessageId; var attributes: [Any] = []; var flags: Flags = [.Incoming]; var text = "original"; var media: [Any] = []; var authorId: PeerId? = PeerId(3); var timestamp: Int32 = 123; var threadId: Int64? = nil }
+struct ValueBoxKey { init(_ s: String) {} }
+private struct ArchiveEnvelope: Codable { var enabled: Bool }
+private let archiveKey = ValueBoxKey("fixture")
+class Entry { func get<T: Decodable>(_ type: T.Type) -> T? { try? JSONDecoder().decode(type, from: Data("{\"enabled\":true}".utf8)) } }
+class Transaction { func getPeer(_ id: PeerId) -> Peer? { Peer() }; func getMessage(_ id: MessageId) -> StoreMessage? { nil }; func getPreferencesEntry(key: ValueBoxKey) -> Entry? { Entry() } }
+var persisted = MyakoGramArchiveState()
+func myakoGramArchiveRead(transaction: Transaction, accountId: Int64) -> MyakoGramArchiveState? { persisted }
+@discardableResult func myakoGramArchiveWrite(transaction: Transaction, accountId: Int64, state: MyakoGramArchiveState) -> Bool { persisted = state; return true }
+"""
+        assertions = r"""
+let transaction = Transaction()
+let id = MessageId(peerId: PeerId(1), namespace: 0, id: 100)
+var message = StoreMessage(id: .Id(id))
+assert(persisted.enabled) // new user-authorized default
+persisted.enabled = false
+var batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
+batch.capture(message); batch.flush()
+assert(persisted.records.isEmpty) // explicitly disabled
+persisted.enabled = true
+batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
+batch.capture(message); batch.flush()
+assert(persisted.records.isEmpty) // no participant consent
+persisted.chats["1"] = "Chat"
+batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
+batch.capture(message); batch.capture(message)
+message.text = "edited 👋"
+batch.capture(message); batch.delete([id]); batch.flush()
+assert(persisted.records.count == 1)
+assert(persisted.records[0].versions.map { $0.text } == ["original", "edited 👋"])
+assert(persisted.records[0].deletedAt != nil)
+message.id = .Id(MessageId(peerId: PeerId(1), namespace: 0, id: 101))
+message.attributes = [AutoremoveTimeoutMessageAttribute()]
+batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
+batch.capture(message); batch.flush(); assert(persisted.records.count == 1)
+message.attributes = [AutoclearTimeoutMessageAttribute()]
+batch.capture(message); batch.flush(); assert(persisted.records.count == 1)
+message.attributes = []; message.flags = [.Incoming, .CopyProtected]
+batch.capture(message); batch.flush(); assert(persisted.records.count == 1)
+message.flags = []; batch.capture(message); batch.flush(); assert(persisted.records.count == 1)
+message.flags = [.Incoming]; message.id = .Id(MessageId(peerId: PeerId(namespace: 99, value: 1), namespace: 0, id: 101))
+batch.capture(message); batch.flush(); assert(persisted.records.count == 1)
+message.id = .Id(MessageId(peerId: PeerId(1), namespace: 0, id: 101)); message.media = [TelegramMediaAction()]
+batch.capture(message); batch.flush(); assert(persisted.records.count == 1)
+persisted.enabled = false
+batch = MyakoGramArchiveBatch(transaction: transaction, accountId: 10)
+message.media = []; batch.capture(message); batch.flush(); assert(persisted.records.count == 1)
+print("Archive batch rules passed")
+"""
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "archive-tests.swift"
+            path.write_text(fixture + models + batch + assertions, encoding="utf-8")
+            result = subprocess.run([SWIFT, str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+if __name__ == "__main__":
+    unittest.main()

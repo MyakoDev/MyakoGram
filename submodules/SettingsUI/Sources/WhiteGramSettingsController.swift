@@ -111,6 +111,7 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
     case contextMenu
     case other
     case formatting
+    case messageArchive
     
     func title(strings: PresentationStrings) -> String {
         switch self {
@@ -130,6 +131,8 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return whiteGramString(strings, ru: "Другое", en: "Other")
         case .formatting:
             return whiteGramString(strings, ru: "Оформление сообщений", en: "Message Formatting")
+        case .messageArchive:
+            return whiteGramString(strings, ru: "Архив сообщений", en: "Message Archive")
         }
     }
     
@@ -151,6 +154,8 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return WhiteGramSettingsIcons.contextMenu
         case .formatting:
             return PresentationResourcesSettings.appearance
+        case .messageArchive:
+            return PresentationResourcesSettings.chatFolders
         }
     }
 }
@@ -248,6 +253,8 @@ public func whiteGramSettingsController(context: AccountContext) -> ViewControll
                 pushController?(whiteGramOtherSettingsController(context: context))
             case .formatting:
                 pushController?(myakoGramTextFormattingController(context: context))
+            case .messageArchive:
+                pushController?(myakoGramMessageArchiveController(context: context))
             }
         }
     )

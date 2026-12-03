@@ -44,7 +44,10 @@ jobs:
         run: python3 .github/scripts/configure-build.py validate
 
       - name: Check message formatting
-        run: python3 -m unittest discover -s .github/scripts -p 'test_text_formatting.py' -v
+        run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_text_formatting.py' -v
+          python3 -m unittest discover -s .github/scripts -p 'test_push_environment.py' -v
+          python3 -m unittest discover -s .github/scripts -p 'test_message_archive.py' -v
 
       - name: Prepare public cache key
         if: ${{ inputs.use_bazel_cache }}

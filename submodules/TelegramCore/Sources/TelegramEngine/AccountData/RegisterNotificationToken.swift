@@ -43,9 +43,19 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
         }
         return account.network.request(Api.functions.account.registerDevice(flags: flags, tokenType: mappedType, token: hexString(token), appSandbox: sandbox ? .boolTrue : .boolFalse, secret: Buffer(data: keyData), otherUids: otherAccountUserIds.map({ $0._internalGetInt64Value() })))
         |> map { _ -> Bool in
+            Logger.shared.log("MyakoGramPush", "Telegram accepted device registration; type=\(mappedType); sandbox=\(sandbox)")
             return true
         }
         |> `catch` { error -> Signal<Bool, NoError> in
+            // RPC descriptions can contain arbitrary server text: log only a
+            // fixed classification, never the token, master key or raw error.
+            let reason: String
+            switch error.errorDescription {
+            case "TOKEN_WAS_INVALIDATED": reason = "token-invalidated"
+            case "TOKEN_INVALID": reason = "token-invalid"
+            default: reason = "request-failed"
+            }
+            Logger.shared.log("MyakoGramPush", "Telegram device registration \(reason); type=\(mappedType); sandbox=\(sandbox)")
             if error.errorDescription == "TOKEN_WAS_INVALIDATED" {
                 return .single(false)
             } else {

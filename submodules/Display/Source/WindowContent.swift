@@ -348,7 +348,7 @@ public class Window1 {
     public init(hostView: WindowHostView, statusBarHost: StatusBarHost?) {
         self.hostView = hostView
         self.badgeView = UIImageView()
-        self.badgeView.image = UIImage(bundleImageName: "Components/AppBadge")
+        self.badgeView.image = myakoGramAppBadge(size: UIImage(bundleImageName: "Components/AppBadge")?.size ?? CGSize(width: 93, height: 22))
         self.badgeView.isHidden = true
         
         self.systemUserInterfaceStyle = hostView.systemUserInterfaceStyle
