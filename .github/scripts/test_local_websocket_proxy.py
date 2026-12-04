@@ -116,8 +116,8 @@ extension LocalWebSocketBridge {
             log.start()
             let connection = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
             let bridge = LocalWebSocketBridge(connection: connection, secret: Data(count: 16), session: session, queue: queue, diagnostics: log, diagnosticId: 7, opened: { _ in fatalError("No live server expected") }, failed: { failures.append($0) }, transferred: { _, _ in }, closed: { closedCount += 1 })
-            bridge.domains = ["first.invalid", "second.invalid"]
-            bridge.connectNextDomain()
+            bridge.routes = [DatacenterWebSocketRoute("first.invalid"), DatacenterWebSocketRoute("second.invalid")]
+            bridge.connectNextRoute()
             let firstTask = bridge.webSocket
             assert(bridge.attempt == 1 && !bridge.isClosed)
             bridge.timeout!.perform()
@@ -199,6 +199,10 @@ assert(retained.contains("deadlineExpired stage=tcp deadlineMs=15000 probe=1"))
 assert(retained.contains("deadlineExpired stage=tls deadlineMs=15000 probe=1"))
 assert(flooded.contains("handshakeValid=2000"))
 assert(flooded.contains("wss_opened=0"))
+log.record(.attemptStarted, stage: .webSocketConnect, fields: [.directIP: 1])
+log.record(.firstServerData, stage: .serverRead, fields: [.directIP: 1])
+log.record(.probeStarted, stage: .tcp, fields: [.directIP: 1, .probe: 1])
+assert(log.report(russian: false).contains("seed_wss_attempts=1 seed_first_server_data=1"))
 assert(!flooded.contains("PRIVATE_") && !flooded.contains("secret.example"))
 log.record(.probeOpened, stage: .tcp, host: "www.apple.com", fields: [.probe: 1, .control: 1, .directIP: 0])
 log.record(.probeOpened, stage: .tcp, host: "kws2.web.telegram.org", fields: [.probe: 1, .control: 0, .directIP: 1])
@@ -222,6 +226,110 @@ print("Diagnostic opt-in, bounds, privacy and missing metrics checks passed")
 '''
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "diagnostic-checks.swift"
+            path.write_text(production + checks, encoding="utf-8")
+            result = subprocess.run(["swift", str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_seed_routes_and_urlsession_connect_tunnel(self):
+        production = "\n".join((SOURCES / name).read_text(encoding="utf-8") for name in (
+            "ProxyDiagnosticLog.swift", "DatacenterWebSocketTunnel.swift",
+        ))
+        checks = r'''
+let book = DatacenterWebSocketRoutes()
+let dc2 = DatacenterWebSocketDestination(dc: 2, media: false, testing: false)
+let media = DatacenterWebSocketDestination(dc: 2, media: true, testing: false)
+let test = DatacenterWebSocketDestination(dc: 2, media: false, testing: true)
+let first = DatacenterWebSocketRoute("kws2.web.telegram.org")
+let second = DatacenterWebSocketRoute("kws2-1.web.telegram.org")
+let seed = DatacenterWebSocketRoute(first.host, address: "95.161.76.100")
+book.configure([2: ["127.0.0.1", "149.154.167.50", "95.161.76.100"]], testing: false)
+assert(book.candidates(dc2, allowSeeds: { _ in true }) == [first, seed, DatacenterWebSocketRoute(first.host, address: "149.154.167.50"), second])
+assert(book.candidates(test, allowSeeds: { _ in true }) == [first, second])
+book.configure([2: ["149.154.167.40"]], testing: true)
+assert(book.candidates(test, allowSeeds: { _ in true })[1].address == "149.154.167.40")
+book.receivedData(on: seed, for: dc2)
+assert(book.candidates(dc2, allowSeeds: { _ in true }).first == seed)
+assert(book.candidates(dc2, allowSeeds: { _ in false }) == [first, second])
+assert(book.candidates(media, allowSeeds: { _ in true }).first == second)
+assert(book.candidates(DatacenterWebSocketDestination(dc: 203, media: false, testing: false), allowSeeds: { _ in true }).first == first)
+assert(book.candidates(DatacenterWebSocketDestination(dc: 6, media: false, testing: false), allowSeeds: { _ in true }).isEmpty)
+book.resetPreferences()
+assert(book.candidates(dc2, allowSeeds: { _ in true }).first == first)
+
+func accepts(_ line: String) -> Bool {
+    DatacenterWebSocketTunnel.accepts(Data((line + "\r\n\r\n").utf8), host: first.host)
+}
+assert(accepts("CONNECT kws2.web.telegram.org:443 HTTP/1.1"))
+for invalid in ["CONNECT 127.0.0.1:443 HTTP/1.1", "CONNECT kws2.web.telegram.org:80 HTTP/1.1",
+                "CONNECT kws2.web.telegram.org.evil:443 HTTP/1.1", "GET / HTTP/1.1"] {
+    assert(!accepts(invalid))
+}
+let tunnelTestQueue = DispatchQueue(label: "datacenter-tunnel-test")
+assert(DatacenterWebSocketTunnel(host: first.host, address: "127.0.0.1", queue: tunnelTestQueue) == nil)
+assert(DatacenterWebSocketTunnel(host: "www.apple.com", address: "95.161.76.100", queue: tunnelTestQueue) == nil)
+
+extension DatacenterWebSocketTunnel {
+    // Test the production relay, with its upstream replaced only in this test
+    // by a local TCP listener. No external DNS, server or CA is needed.
+    @available(macOS 14.0, *)
+    static func checkWebSocketConnect() throws {
+        let host = "myakogram-upstream.invalid"
+        let hello = DispatchSemaphore(value: 0)
+        let rejected = DispatchSemaphore(value: 0)
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        let server = try NWListener(using: parameters)
+        let base = URLSession(configuration: .ephemeral)
+        var tunnel: DatacenterWebSocketTunnel?
+        var session: URLSession?
+        server.newConnectionHandler = { connection in
+            connection.start(queue: tunnelTestQueue)
+            connection.receive(minimumIncompleteLength: 5, maximumLength: 5) { header, _, _, _ in
+                guard let header, header.count == 5, header[0] == 22 else { fatalError("Expected TLS ClientHello") }
+                let length = Int(header[3]) * 256 + Int(header[4])
+                assert((1...16384).contains(length))
+                connection.receive(minimumIncompleteLength: length, maximumLength: length) { data, _, _, _ in
+                    assert(data?.range(of: Data(host.utf8)) != nil, "TLS must retain the original DNS hostname")
+                    hello.signal()
+                    connection.cancel()
+                }
+            }
+        }
+        server.stateUpdateHandler = { state in
+            guard case .ready = state, let port = server.port else { return }
+            let upstream = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+            let relay = DatacenterWebSocketTunnel(host: host, upstream: upstream, queue: tunnelTestQueue)!
+            tunnel = relay
+            relay.start { port in
+                guard let port else { fatalError("Local CONNECT listener failed") }
+                let routed = relay.session(on: port, basedOn: base)
+                session = routed
+                assert(base.configuration.proxyConfigurations.isEmpty)
+                let task = routed.webSocketTask(with: URL(string: "wss://\(host)/apiws")!, protocols: ["binary"])
+                task.resume()
+                task.receive { result in
+                    if case .success = result { fatalError("A peer without TLS must not open WSS") }
+                    rejected.signal()
+                }
+            }
+        }
+        server.start(queue: tunnelTestQueue)
+        assert(hello.wait(timeout: .now() + 8) == .success)
+        assert(rejected.wait(timeout: .now() + 8) == .success)
+        tunnelTestQueue.sync {
+            tunnel?.stop()
+            session?.invalidateAndCancel()
+            base.invalidateAndCancel()
+            server.stateUpdateHandler = nil
+            server.newConnectionHandler = nil
+            server.cancel()
+        }
+    }
+}
+if #available(macOS 14.0, *) { try DatacenterWebSocketTunnel.checkWebSocketConnect() }
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "dc-tunnel.swift"
             path.write_text(production + checks, encoding="utf-8")
             result = subprocess.run(["swift", str(path)], capture_output=True, text=True, timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

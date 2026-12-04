@@ -45,6 +45,8 @@ final class ProxyDiagnosticLog {
     private var dropped = 0
     private var retainedResults: [String: String] = [:]
     private var totals: [ProxyDiagnosticEvent: Int] = [:]
+    private var seedAttempts = 0
+    private var seedReplies = 0
     private var lastTimeout: (ProxyDiagnosticStage, Int, Int)?
     private var slowProbeMilliseconds: Int?
 
@@ -56,6 +58,8 @@ final class ProxyDiagnosticLog {
         self.dropped = 0
         self.retainedResults.removeAll(keepingCapacity: true)
         self.totals.removeAll(keepingCapacity: true)
+        self.seedAttempts = 0
+        self.seedReplies = 0
         self.lastTimeout = nil
         self.slowProbeMilliseconds = nil
         self.record(.captureStarted)
@@ -73,6 +77,8 @@ final class ProxyDiagnosticLog {
         self.dropped = 0
         self.retainedResults.removeAll(keepingCapacity: false)
         self.totals.removeAll(keepingCapacity: false)
+        self.seedAttempts = 0
+        self.seedReplies = 0
         self.lastTimeout = nil
         self.slowProbeMilliseconds = nil
     }
@@ -141,6 +147,10 @@ final class ProxyDiagnosticLog {
         if event == .deadlineExpired, fields[.probe] != 1 { self.lastTimeout = (stage, connection, attempt) }
         if event == .probeOpened, stage == .webSocketConnect, let elapsed = fields[.elapsedMs], elapsed > 5000 { self.slowProbeMilliseconds = elapsed }
         self.totals[event, default: 0] += 1
+        if fields[.directIP] == 1 && fields[.probe] != 1 {
+            if event == .attemptStarted { self.seedAttempts += 1 }
+            if event == .firstServerData { self.seedReplies += 1 }
+        }
         let line = parts.joined(separator: " ")
         // Repeated real connections can fill the recent-event ring in seconds.
         // Keep the bounded, one-shot probe results and latest path separately.
@@ -183,7 +193,8 @@ final class ProxyDiagnosticLog {
         let counts = self.totals.keys.sorted(by: { $0.rawValue < $1.rawValue }).map { "\($0.rawValue)=\(self.totals[$0] ?? 0)" }.joined(separator: " ")
         summary.append(russian ? "control=1 — контроль www.apple.com; directIP=1 — публичный адрес из конфигурации Telegram без DNS, с проверкой TLS по исходному имени. Сам IP не записывается. Адрес MTProto может не обслуживать WSS: отрицательная проба TLS по нему сама по себе не доказывает ошибку DNS." : "control=1 checks www.apple.com; directIP=1 uses a public address from Telegram configuration without DNS, verifying TLS against the original hostname. The IP is not logged. An MTProto address may not serve WSS; a failed TLS probe alone does not prove a DNS fault.")
         let milestones = "transport_totals: handshakes=\(self.totals[.handshakeValid] ?? 0) wss_opened=\(self.totals[.webSocketOpened] ?? 0) relay_sent=\(self.totals[.relaySent] ?? 0) first_server_data=\(self.totals[.firstServerData] ?? 0)"
-        let header = ["MyakoGram proxy diagnostics v2", "recording=\(self.recording) capture=\(self.capture) events=\(self.lines.count) dropped=\(self.dropped) retained=\(self.retainedResults.count)", "memory_only=true payloads=false keys=false account_ids=false", "normal_wss_deadline_ms=5000 local_header_deadline_ms=15000 dns_probe_deadline_ms=15000 transport_probe_deadline_ms=30000", milestones, "capture_totals: " + counts]
+        let seedCounts = "seed_wss_attempts=\(self.seedAttempts) seed_first_server_data=\(self.seedReplies)"
+        let header = ["MyakoGram proxy diagnostics v2", "recording=\(self.recording) capture=\(self.capture) events=\(self.lines.count) dropped=\(self.dropped) retained=\(self.retainedResults.count)", "memory_only=true payloads=false keys=false account_ids=false", "normal_wss_deadline_ms=5000 local_header_deadline_ms=15000 dns_probe_deadline_ms=15000 transport_probe_deadline_ms=30000", milestones, seedCounts, "capture_totals: " + counts]
         let results = self.retainedResults.keys.sorted().compactMap { self.retainedResults[$0] }
         return (header + summary + ["--- retained independent probes and path ---"] + results + ["--- recent events ---"] + self.lines).joined(separator: "\n")
     }

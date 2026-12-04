@@ -67,6 +67,7 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
     private var receivedBytes: Int64 = 0
     private var statisticsUpdate: DispatchWorkItem?
     private let diagnosticLog = ProxyDiagnosticLog()
+    private let datacenterRoutes = DatacenterWebSocketRoutes()
     private var diagnosticSequence = 0
     private var diagnosticContexts: [ProxyTaskKey: ProxyDiagnosticContext] = [:]
     private var diagnosticContextOrder: [ProxyTaskKey] = []
@@ -107,6 +108,10 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
         self.queue.async { self.startOnQueue() }
     }
 
+    public func setDatacenterSeeds(_ addresses: [Int: [String]], testing: Bool) {
+        self.queue.async { self.datacenterRoutes.configure(addresses, testing: testing) }
+    }
+
     public func beginDiagnostics(russian: Bool, datacenterId: Int? = nil, datacenterIPs: [Int: [String]] = [:], testing: Bool = false, completion: @escaping (String) -> Void) {
         self.queue.async {
             self.stopDiagnosticCapture()
@@ -125,7 +130,7 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
             for bridge in self.clients.values {
                 bridge.diagnosticSnapshot()
                 if let task = bridge.webSocket {
-                    self.rememberTask(task, connection: bridge.diagnosticId, attempt: bridge.diagnosticAttempt)
+                    self.rememberTask(task, connection: bridge.diagnosticId, attempt: bridge.diagnosticAttempt, session: bridge.taskSession)
                 }
             }
             let monitor = NWPathMonitor()
@@ -336,6 +341,7 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
             for client in Array(self.clients.values) { client.close() }
             self.clients.removeAll()
             self.endpoint = nil
+            self.datacenterRoutes.resetPreferences()
             self.stopDiagnosticCapture()
             self.statisticsUpdate?.cancel()
             self.statisticsUpdate = nil
@@ -379,8 +385,8 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
                 self.diagnosticSequence += 1
                 let diagnosticId = self.diagnosticSequence
                 self.diagnosticLog.record(.clientAccepted, stage: .localHandshake, connection: diagnosticId)
-                let bridge = LocalWebSocketBridge(connection: connection, secret: secret, session: self.session, queue: self.queue, diagnostics: self.diagnosticLog, diagnosticId: diagnosticId, taskStarted: { [weak self] task, attempt in
-                    self?.rememberTask(task, connection: diagnosticId, attempt: attempt)
+                let bridge = LocalWebSocketBridge(connection: connection, secret: secret, session: self.session, queue: self.queue, routeBook: self.datacenterRoutes, diagnostics: self.diagnosticLog, diagnosticId: diagnosticId, taskStarted: { [weak self] session, task, attempt in
+                    self?.rememberTask(task, connection: diagnosticId, attempt: attempt, session: session)
                 }, opened: { [weak self] milliseconds in
                     self?.publish(.connected, milliseconds: milliseconds)
                 }, failed: { [weak self] failure in
@@ -513,7 +519,7 @@ private final class LocalWebSocketBridge {
     private let diagnostics: ProxyDiagnosticLog?
     let diagnosticId: Int
     var diagnosticAttempt: Int { return self.attempt }
-    private let taskStarted: (URLSessionWebSocketTask, Int) -> Void
+    private let taskStarted: (URLSession, URLSessionWebSocketTask, Int) -> Void
     private var diagnosticStage: ProxyDiagnosticStage = .localHandshake
     private var stageStartedAt = ProcessInfo.processInfo.systemUptime
     private var totalSent = 0
@@ -523,7 +529,13 @@ private final class LocalWebSocketBridge {
     private var crypto: CryptoCtx?
     private var splitter: MsgSplitter?
     private var relayInit = Data()
-    private var domains: [String] = []
+    private let routeBook: DatacenterWebSocketRoutes
+    private var destination: DatacenterWebSocketDestination?
+    private var routes: [DatacenterWebSocketRoute] = []
+    private var currentRoute: DatacenterWebSocketRoute?
+    private var tunnel: DatacenterWebSocketTunnel?
+    private var tunnelSession: URLSession?
+    var taskSession: URLSession { return self.tunnelSession ?? self.session }
     private var path = "/apiws"
     private var attempt = 0
     private var startedAt = Date()
@@ -533,11 +545,12 @@ private final class LocalWebSocketBridge {
     private(set) var webSocket: URLSessionWebSocketTask?
     var isConnected: Bool { return self.didSendHandshake && !self.isClosed }
 
-    init(connection: NWConnection, secret: Data, session: URLSession, queue: DispatchQueue, diagnostics: ProxyDiagnosticLog? = nil, diagnosticId: Int = 0, taskStarted: @escaping (URLSessionWebSocketTask, Int) -> Void = { _, _ in }, opened: @escaping (Int) -> Void, failed: @escaping (LocalWebSocketProxyFailure) -> Void, transferred: @escaping (Int, Int) -> Void, closed: @escaping () -> Void) {
+    init(connection: NWConnection, secret: Data, session: URLSession, queue: DispatchQueue, routeBook: DatacenterWebSocketRoutes = DatacenterWebSocketRoutes(), diagnostics: ProxyDiagnosticLog? = nil, diagnosticId: Int = 0, taskStarted: @escaping (URLSession, URLSessionWebSocketTask, Int) -> Void = { _, _, _ in }, opened: @escaping (Int) -> Void, failed: @escaping (LocalWebSocketProxyFailure) -> Void, transferred: @escaping (Int, Int) -> Void, closed: @escaping () -> Void) {
         self.connection = connection
         self.secret = secret
         self.session = session
         self.queue = queue
+        self.routeBook = routeBook
         self.opened = opened
         self.failed = failed
         self.transferred = transferred
@@ -548,7 +561,9 @@ private final class LocalWebSocketBridge {
     }
 
     private func record(_ event: ProxyDiagnosticEvent, stage: ProxyDiagnosticStage? = nil, fields: [ProxyDiagnosticField: Int] = [:], error: Error? = nil) {
-        self.diagnostics?.record(event, stage: stage ?? self.diagnosticStage, connection: self.diagnosticId, attempt: self.attempt, host: self.webSocket?.originalRequest?.url?.host, fields: fields, error: error)
+        var fields = fields
+        if self.currentRoute?.address != nil { fields[.directIP] = 1 }
+        self.diagnostics?.record(event, stage: stage ?? self.diagnosticStage, connection: self.diagnosticId, attempt: self.attempt, host: self.currentRoute?.host, fields: fields, error: error)
     }
 
     func diagnosticSnapshot() {
@@ -575,35 +590,65 @@ private final class LocalWebSocketBridge {
             if dc >= 10000 { dc -= 10000; self.path = "/apiws_test" }
             guard (1...5).contains(dc) || dc == 203 else { self.record(.datacenterRejected); self.close(failure: .datacenter); return }
             self.record(.handshakeValid, fields: [.dc: dc, .media: handshake.isMedia ? 1 : 0, .test: self.path == "/apiws_test" ? 1 : 0])
-            let domainDc = dc == 203 ? 2 : dc
-            self.domains = handshake.isMedia ? ["kws\(domainDc)-1.web.telegram.org", "kws\(domainDc).web.telegram.org"] : ["kws\(domainDc).web.telegram.org", "kws\(domainDc)-1.web.telegram.org"]
+            let destination = DatacenterWebSocketDestination(dc: dc, media: handshake.isMedia, testing: self.path == "/apiws_test")
+            self.destination = destination
+            self.routes = self.routeBook.candidates(destination)
             do {
                 self.relayInit = try Handshake.generateRelayInit(protoTag: handshake.protoTag, dcIdx: handshake.isMedia ? -dc : dc)
                 self.crypto = try Handshake.buildCryptoCtx(clientDecPrekeyIv: handshake.clientDecPrekeyIv, secret: self.secret, relayInit: self.relayInit)
                 let proto = handshake.protoTag == ProtocolConstants.protoTagAbridged ? ProtocolConstants.protoAbridgedInt : (handshake.protoTag == ProtocolConstants.protoTagIntermediate ? ProtocolConstants.protoIntermediateInt : ProtocolConstants.protoPaddedIntermediateInt)
                 self.splitter = try MsgSplitter(relayInit: self.relayInit, proto: proto)
-                self.connectNextDomain()
+                self.connectNextRoute()
             } catch { self.record(.cryptoFailed); self.close(failure: .crypto) }
         }
     }
 
-    private func connectNextDomain() {
-        guard !self.isClosed, self.attempt < self.domains.count else { self.close(); return }
-        let domain = self.domains[self.attempt]
+    private func connectNextRoute() {
+        guard !self.isClosed, !self.didSendHandshake, self.attempt < self.routes.count else { self.close(); return }
+        self.cancelWebSocket()
+        let route = self.routes[self.attempt]
         self.attempt += 1
-        guard let url = URL(string: "wss://\(domain)\(self.path)") else { self.close(); return }
-        self.webSocket?.cancel(with: .goingAway, reason: nil)
+        self.currentRoute = route
+        guard let url = URL(string: "wss://\(route.host)\(self.path)") else { self.close(); return }
         self.startedAt = Date()
-        let task = self.session.webSocketTask(with: url, protocols: ["binary"])
-        task.maximumMessageSize = ProtocolConstants.maximumBufferedBytes
-        self.webSocket = task
         self.diagnosticStage = .webSocketConnect
         self.stageStartedAt = ProcessInfo.processInfo.systemUptime
-        self.taskStarted(task, self.attempt)
         self.record(.attemptStarted, fields: [.deadlineMs: 5000])
-        // A timed-out first hostname must not starve the alternate hostname.
         self.setTimeout(webSocketAttempt: true)
+        if let address = route.address {
+            guard #available(iOS 17.0, macOS 14.0, *),
+                  let tunnel = DatacenterWebSocketTunnel(host: route.host, address: address, queue: self.queue) else {
+                self.failedToConnect(error: URLError(.cannotConnectToHost))
+                return
+            }
+            self.tunnel = tunnel
+            tunnel.start { [weak self, weak tunnel] port in
+                guard let self, let tunnel, self.tunnel === tunnel, !self.isClosed else { return }
+                guard let port else { self.failedToConnect(error: URLError(.cannotConnectToHost)); return }
+                self.tunnelSession = tunnel.session(on: port, basedOn: self.session)
+                self.startWebSocket(url)
+            }
+        } else {
+            self.startWebSocket(url)
+        }
+    }
+
+    private func startWebSocket(_ url: URL) {
+        let session = self.taskSession
+        let task = session.webSocketTask(with: url, protocols: ["binary"])
+        task.maximumMessageSize = ProtocolConstants.maximumBufferedBytes
+        self.webSocket = task
+        self.taskStarted(session, task, self.attempt)
         task.resume()
+    }
+
+    private func cancelWebSocket() {
+        self.webSocket?.cancel(with: .goingAway, reason: nil)
+        self.webSocket = nil
+        self.tunnelSession?.invalidateAndCancel()
+        self.tunnelSession = nil
+        self.tunnel?.stop()
+        self.tunnel = nil
     }
 
     func didOpen() {
@@ -633,7 +678,7 @@ private final class LocalWebSocketBridge {
         self.record(.operationFailed, fields: [.elapsedMs: max(0, Int((ProcessInfo.processInfo.systemUptime - self.stageStartedAt) * 1000))], error: error)
         let failure = LocalWebSocketProxyFailure.classify(error, fallback: self.didSendHandshake ? .closed : .upgrade)
         self.failed(failure)
-        if self.didSendHandshake { self.close() } else { self.connectNextDomain() }
+        if self.didSendHandshake { self.close() } else { self.connectNextRoute() }
     }
 
     private func readClient() {
@@ -685,7 +730,13 @@ private final class LocalWebSocketBridge {
                 default: self.close(failure: .webSocketRead); return
                 }
                 if data.isEmpty { self.readWebSocket(); return }
-                if !self.sawServerData { self.sawServerData = true; self.record(.firstServerData, stage: .serverRead, fields: [.bytes: data.count]) }
+                if !self.sawServerData {
+                    self.sawServerData = true
+                    self.record(.firstServerData, stage: .serverRead, fields: [.bytes: data.count])
+                    if let destination = self.destination, let route = self.currentRoute {
+                        self.routeBook.receivedData(on: route, for: destination)
+                    }
+                }
                 do {
                     let output = try crypto.cltEnc.update(crypto.tgDec.update(data))
                     self.connection.send(content: output, completion: .contentProcessed { [weak self] error in
@@ -705,12 +756,13 @@ private final class LocalWebSocketBridge {
 
     private func setTimeout(webSocketAttempt: Bool = false) {
         self.timeout?.cancel()
+        let attempt = self.attempt
         let timeout = DispatchWorkItem { [weak self] in
-            guard let self, !self.isClosed else { return }
+            guard let self, !self.isClosed, self.attempt == attempt, !self.didSendHandshake else { return }
             self.record(.deadlineExpired, stage: webSocketAttempt ? .webSocketConnect : .localHandshake, fields: [.deadlineMs: webSocketAttempt ? 5000 : 15000, .elapsedMs: max(0, Int((ProcessInfo.processInfo.systemUptime - self.stageStartedAt) * 1000))])
             if webSocketAttempt {
                 self.failed(.webSocketTimeout)
-                self.connectNextDomain()
+                self.connectNextRoute()
             } else { self.close(failure: .localHandshakeTimeout) }
         }
         self.timeout = timeout
@@ -725,8 +777,7 @@ private final class LocalWebSocketBridge {
         self.timeout?.cancel()
         self.connection.stateUpdateHandler = nil
         self.connection.cancel()
-        self.webSocket?.cancel(with: .goingAway, reason: nil)
-        self.webSocket = nil
+        self.cancelWebSocket()
         self.crypto = nil
         self.splitter = nil
         self.closed()

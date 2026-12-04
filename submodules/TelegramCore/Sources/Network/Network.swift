@@ -4,6 +4,7 @@ import TelegramApi
 import SwiftSignalKit
 import MtProtoKit
 import NetworkLogging
+import MyakoGramWebSocketProxy
 
 #if os(iOS)
     import CloudData
@@ -544,6 +545,7 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
                 ]
             }
             
+            LocalWebSocketProxy.shared.setDatacenterSeeds(seedAddressList, testing: testingEnvironment)
             for (id, ips) in seedAddressList {
                 context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: MTDatacenterAddressSet(addressList: ips.map { MTDatacenterAddress(ip: $0, port: 443, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil) }))
             }

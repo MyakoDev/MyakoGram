@@ -233,6 +233,7 @@ private final class AutomaticProxyBootstrapContext {
     private let candidateServers = Promise<[ProxyServerSettings]>([])
     
     private var fetchDisposable: Disposable?
+    private var publicListsEnabled: Bool?
     private var settingsDisposable: Disposable?
     private var statusDisposable: Disposable?
     private var connectionStatusDisposable: Disposable?
@@ -269,6 +270,16 @@ private final class AutomaticProxyBootstrapContext {
                 return
             }
             strongSelf.currentSettings = settings
+            let publicListsEnabled = !settings.localWebSocketEnabled || settings.localWebSocketFallback
+            if strongSelf.publicListsEnabled != publicListsEnabled {
+                strongSelf.publicListsEnabled = publicListsEnabled
+                if publicListsEnabled {
+                    strongSelf.refreshProxyList()
+                } else {
+                    strongSelf.fetchDisposable?.dispose()
+                    strongSelf.fetchDisposable = nil
+                }
+            }
             strongSelf.localServer = localStatus.server
             myakoGramLocalProxySetEnabled(settings.enabled && settings.localWebSocketEnabled)
             if settings.enabled && settings.localWebSocketEnabled, let server = localStatus.server, settings.localWebSocketServer != server || (!settings.localWebSocketAutomatic && settings.activeServer == nil) {
@@ -316,7 +327,6 @@ private final class AutomaticProxyBootstrapContext {
             self?.connectionStatusUpdated(status)
         })
         
-        self.refreshProxyList()
         self.refreshTimer = SwiftSignalKit.Timer(timeout: automaticProxyRefreshInterval, repeat: true, completion: { [weak self] in
             self?.refreshProxyList()
         }, queue: self.queue)
@@ -335,8 +345,8 @@ private final class AutomaticProxyBootstrapContext {
     }
     
     private func refreshProxyList() {
+        guard self.publicListsEnabled == true else { return }
         self.fetchDisposable?.dispose()
-        if self.currentSettings.localWebSocketEnabled && !self.currentSettings.localWebSocketFallback { return }
         
         var sourceSignals: [Signal<String, NoError>] = []
         for source in automaticProxyBootstrapSources {
@@ -358,7 +368,7 @@ private final class AutomaticProxyBootstrapContext {
             return servers
         }
         |> deliverOn(self.queue)).start(next: { [weak self] servers in
-            guard let strongSelf = self, !servers.isEmpty else {
+            guard let strongSelf = self, strongSelf.publicListsEnabled == true, !servers.isEmpty else {
                 return
             }
             strongSelf.fetchedServers.set(.single(servers))
