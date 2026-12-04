@@ -179,11 +179,11 @@ public func myakoGramWebSocketProxyController(context: AccountContext) -> ViewCo
 
 private func localProxyDiagnosticDatacenterIPs(_ context: MTContext) -> [Int: [String]] {
     var ips: [Int: [String]] = [:]
-    context.enumerateAddressSetsForDatacenters { dc, set, _ in
+    context.enumerateAddressSets(forDatacenters: { dc, set, _ in
         guard (1...5).contains(dc) else { return }
         let addresses = set.addressList as? [MTDatacenterAddress] ?? []
         ips[dc] = addresses.filter { $0.port == 443 && !$0.cdn && $0.secret == nil }.compactMap { $0.ip }.filter { !$0.contains(":") }
-    }
+    })
     return ips
 }
 
