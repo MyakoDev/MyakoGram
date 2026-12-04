@@ -90,8 +90,10 @@ extension LocalWebSocketBridge {
         queue.sync {
             var failures: [LocalWebSocketProxyFailure] = []
             var closedCount = 0
+            let log = ProxyDiagnosticLog()
+            log.start()
             let connection = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
-            let bridge = LocalWebSocketBridge(connection: connection, secret: Data(count: 16), session: session, queue: queue, opened: { _ in fatalError("No live server expected") }, failed: { failures.append($0) }, transferred: { _, _ in }, closed: { closedCount += 1 })
+            let bridge = LocalWebSocketBridge(connection: connection, secret: Data(count: 16), session: session, queue: queue, diagnostics: log, diagnosticId: 7, opened: { _ in fatalError("No live server expected") }, failed: { failures.append($0) }, transferred: { _, _ in }, closed: { closedCount += 1 })
             bridge.domains = ["first.invalid", "second.invalid"]
             bridge.connectNextDomain()
             let firstTask = bridge.webSocket
@@ -99,9 +101,20 @@ extension LocalWebSocketBridge {
             bridge.timeout!.perform()
             assert(bridge.attempt == 2 && !bridge.isClosed && bridge.webSocket !== firstTask)
             bridge.timeout!.perform()
-            assert(bridge.isClosed && closedCount == 1 && failures == [.timeout, .timeout])
+            assert(bridge.isClosed && closedCount == 1 && failures == [.webSocketTimeout, .webSocketTimeout])
+            let externalReport = log.report(russian: false)
+            assert(externalReport.contains("stage=webSocketConnect c=7 a=2"))
+            assert(externalReport.contains("a=1 deadlineExpired stage=webSocketConnect"))
+            assert(externalReport.contains("a=2 deadlineExpired stage=webSocketConnect"))
+            assert(!externalReport.contains("first.invalid"))
             bridge.failedToConnect(error: URLError(.cannotFindHost))
             assert(closedCount == 1 && failures.count == 2)
+            let local = LocalWebSocketBridge(connection: NWConnection(host: "127.0.0.1", port: 9, using: .tcp), secret: Data(count: 16), session: session, queue: queue, diagnostics: log, diagnosticId: 8, opened: { _ in fatalError("No WebSocket expected") }, failed: { failures.append($0) }, transferred: { _, _ in }, closed: {})
+            local.setTimeout()
+            local.timeout!.perform()
+            assert(local.isClosed && local.attempt == 0 && local.webSocket == nil)
+            assert(failures.last == .localHandshakeTimeout)
+            assert(log.report(russian: false).contains("stage=localHandshake c=8 a=0"))
         }
     }
 }
@@ -117,6 +130,126 @@ print("Alternate hostname retry and fixed failure codes passed")
 '''
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "proxy-timeout-checks.swift"
+            path.write_text(production + checks, encoding="utf-8")
+            result = subprocess.run(["swift", str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_diagnostic_privacy_bounds_and_unknown_metrics(self):
+        production = (SOURCES / "ProxyDiagnosticLog.swift").read_text(encoding="utf-8")
+        checks = r'''
+let log = ProxyDiagnosticLog()
+log.record(.clientAccepted)
+assert(log.report(russian: false).contains("events=0")) // disabled by default
+log.start()
+let nested = NSError(domain: NSPOSIXErrorDomain, code: 60, userInfo: [NSLocalizedDescriptionKey: "PRIVATE_KEY_VALUE"])
+let error = NSError(domain: NSURLErrorDomain, code: -1001, userInfo: [NSUnderlyingErrorKey: nested, NSLocalizedDescriptionKey: "PRIVATE_MESSAGE_VALUE", NSURLErrorFailingURLStringErrorKey: "https://secret.example/?token=PRIVATE_TOKEN_VALUE"])
+log.record(.operationFailed, stage: .webSocketConnect, host: "secret.example", error: error)
+let safe = log.report(russian: false)
+assert(safe.contains("URL(-1001)>POSIX(60)"))
+assert(!safe.contains("PRIVATE_") && !safe.contains("secret.example"))
+assert(ProxyDiagnosticLog.safeHost("kws2.web.telegram.org") != nil)
+assert(ProxyDiagnosticLog.safeHost("kws2-1.web.telegram.org") != nil)
+for host in ["kws2.web.telegram.org.evil", "kws2.web.telegram.org@evil", "kws2.web.telegram.org?secret=x", "192.0.2.1"] {
+    assert(ProxyDiagnosticLog.safeHost(host) == nil)
+}
+let context = ProxyDiagnosticContext(connection: 1, attempt: 2, capture: log.capture, probe: false)
+log.timing(stage: .dns, start: nil, end: nil, reused: true, context: context)
+assert(log.report(russian: false).contains("stage=dns finished=0 probe=0 reused=1 started=0"))
+log.timing(stage: .tls, start: Date(timeIntervalSince1970: 0), end: nil, reused: false, context: context)
+assert(log.report(russian: false).contains("stage=tls finished=0 probe=0 reused=0 started=1"))
+log.record(.probeOpened, stage: .webSocketConnect, fields: [.probe: 1, .elapsedMs: 6200])
+assert(log.report(russian: false).contains("exceeding the normal 5000 ms deadline"))
+for _ in 0..<300 { log.record(.snapshot) }
+assert(log.report(russian: false).contains("events=256"))
+assert(!log.report(russian: false).contains("dropped=0"))
+log.stop()
+let stopped = log.report(russian: false)
+log.record(.operationFailed)
+assert(log.report(russian: false) == stopped)
+log.start()
+let restarted = log.report(russian: false)
+log.timing(stage: .dns, start: nil, end: nil, reused: false, context: context)
+assert(log.report(russian: false) == restarted) // ignore old capture callbacks
+log.clear()
+assert(log.report(russian: false).contains("recording=false") && log.report(russian: false).contains("events=0"))
+print("Diagnostic opt-in, bounds, privacy and missing metrics checks passed")
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "diagnostic-checks.swift"
+            path.write_text(production + checks, encoding="utf-8")
+            result = subprocess.run(["swift", str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_native_loopback_handshake_and_late_metrics(self):
+        production = "\n".join(p.read_text(encoding="utf-8") for p in sorted(SOURCES.glob("*.swift")))
+        checks = r'''
+// Real Network.framework loopback I/O; no Telegram or external network needed.
+let queue = DispatchQueue(label: "proxy.loopback.test")
+let ready = DispatchSemaphore(value: 0)
+let closed = DispatchSemaphore(value: 0)
+let log = ProxyDiagnosticLog()
+let session = URLSession(configuration: .ephemeral)
+let parameters = NWParameters.tcp
+parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+let listener = try NWListener(using: parameters)
+private var bridge: LocalWebSocketBridge?
+var failure: LocalWebSocketProxyFailure?
+queue.sync {
+    log.start()
+    listener.stateUpdateHandler = { state in if case .ready = state { ready.signal() } }
+    listener.newConnectionHandler = { connection in
+        let value = LocalWebSocketBridge(connection: connection, secret: Data(count: 16), session: session, queue: queue, diagnostics: log, diagnosticId: 1, opened: { _ in fatalError("Invalid header must not reach WSS") }, failed: { failure = $0 }, transferred: { _, _ in }, closed: { closed.signal() })
+        bridge = value
+        value.start()
+    }
+    listener.start(queue: queue)
+}
+assert(ready.wait(timeout: .now() + 5) == .success)
+let port = queue.sync { listener.port! }
+let client = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
+client.stateUpdateHandler = { state in
+    if case .ready = state {
+        client.send(content: Data(count: 64), completion: .contentProcessed { error in assert(error == nil) })
+    }
+}
+client.start(queue: queue)
+assert(closed.wait(timeout: .now() + 5) == .success)
+queue.sync {
+    assert(failure == .handshake)
+    let report = log.report(russian: false)
+    assert(report.contains("handshakeReceived stage=localHandshake bytes=64"))
+    assert(!report.contains("attemptStarted"))
+    bridge?.close()
+}
+client.cancel()
+listener.cancel()
+session.invalidateAndCancel()
+// Metrics can arrive after the bridge has already been removed on cancellation.
+extension LocalWebSocketProxy {
+    static func checkLateMetrics() {
+        let owner = LocalWebSocketProxy()
+        let session = URLSession(configuration: .ephemeral)
+        let task = session.webSocketTask(with: URL(string: "wss://kws2.web.telegram.org/apiws")!, protocols: ["binary"])
+        owner.queue.sync {
+            owner.diagnosticLog.start()
+            owner.rememberTask(task, connection: 3, attempt: 2, probe: true)
+            assert(owner.clients.isEmpty)
+        }
+        owner.urlSession(session, task: task, didFinishCollecting: URLSessionTaskMetrics())
+        owner.queue.sync {
+            let report = owner.diagnosticLog.report(russian: false)
+            assert(report.contains("c=3 a=2 metricsUnavailable"))
+            owner.stopDiagnosticCapture()
+        }
+        task.cancel(with: .goingAway, reason: nil)
+        session.invalidateAndCancel()
+    }
+}
+LocalWebSocketProxy.checkLateMetrics()
+print("Native local handshake and late metrics attribution passed")
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "loopback-checks.swift"
             path.write_text(production + checks, encoding="utf-8")
             result = subprocess.run(["swift", str(path)], capture_output=True, text=True, timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
