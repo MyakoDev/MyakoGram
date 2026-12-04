@@ -123,6 +123,8 @@ class ConfigurationTests(unittest.TestCase):
         common = lambda args: [arg for arg in args if not arg.startswith(("--disk_cache=", "--profile=", "--build_event_json_file="))]
         self.assertEqual(common(invocations["public"]), common(invocations["private"]))
         self.assertIn("--remote_cache=", invocations["private"])
+        for mode in ("public", "private"):
+            self.assertIn("--remote_download_outputs=all", invocations[mode])
 
 
 class WorkflowTests(unittest.TestCase):

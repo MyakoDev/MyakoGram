@@ -51,6 +51,7 @@ jobs:
           python3 -m unittest discover -s .github/scripts -p 'test_proxy_bootstrap.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_local_websocket_proxy.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_language_recognition.py' -v
+          python3 -m unittest discover -s .github/scripts -p 'test_bazel_cache_materialization.py' -v
 
       - name: Prepare public cache key
         if: ${{ inputs.use_bazel_cache }}
