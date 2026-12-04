@@ -6,12 +6,15 @@ import MyakoGramWebSocketProxy
 public struct MyakoGramLocalProxyStatus: Equatable {
     public var phase: String
     public var handshakeMilliseconds: Int?
+    public var lastFailure: String?
+    public var sentBytes: Int64
+    public var receivedBytes: Int64
     public var server: ProxyServerSettings?
 }
 
 private final class MyakoGramLocalProxyRuntime {
     static let shared = MyakoGramLocalProxyRuntime()
-    let status = ValuePromise(MyakoGramLocalProxyStatus(phase: "stopped", handshakeMilliseconds: nil, server: nil), ignoreRepeated: true)
+    let status = ValuePromise(MyakoGramLocalProxyStatus(phase: "stopped", handshakeMilliseconds: nil, lastFailure: nil, sentBytes: 0, receivedBytes: 0, server: nil), ignoreRepeated: true)
     private var enabled = false
     private var foreground = true
     private var observers: [NSObjectProtocol] = []
@@ -21,7 +24,7 @@ private final class MyakoGramLocalProxyRuntime {
             Queue.mainQueue().async {
                 guard let self else { return }
                 let server = endpoint.map { ProxyServerSettings(host: "127.0.0.1", port: $0.port, connection: .mtp(secret: $0.secret)) }
-                self.status.set(MyakoGramLocalProxyStatus(phase: value.phase.rawValue, handshakeMilliseconds: value.handshakeMilliseconds, server: server))
+                self.status.set(MyakoGramLocalProxyStatus(phase: value.phase.rawValue, handshakeMilliseconds: value.handshakeMilliseconds, lastFailure: value.lastFailure?.rawValue, sentBytes: value.sentBytes, receivedBytes: value.receivedBytes, server: server))
                 if value.phase == .failed, self.enabled, self.foreground, self.retry == nil {
                     self.retry = SwiftSignalKit.Timer(timeout: 15, repeat: false, completion: { [weak self] in
                         guard let self else { return }

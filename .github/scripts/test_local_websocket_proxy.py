@@ -48,6 +48,24 @@ let translated = try crypto.tgEnc.update(crypto.cltDec.update(clientCiphertext))
 let first = try splitter.split(Data(translated.prefix(3)))
 let rest = try splitter.split(Data(translated.dropFirst(3)))
 assert(first.isEmpty && rest.count == 2 && rest.map { $0.count } == [8,8])
+// Verify both translated directions against independent client/server CTRs.
+let serverDecryptor = try AesCtr(key: relay.subdata(in: 8..<40), iv: relay.subdata(in: 40..<56))
+let serverHeader = try serverDecryptor.update(relay)
+assert(serverHeader.subdata(in: 56..<60) == ProtocolConstants.protoTagSecure)
+let serverPlain = try serverDecryptor.update(translated)
+assert(serverPlain == plain)
+let reversedRelay = Data(relay.subdata(in: 8..<56).reversed())
+let serverEncryptor = try AesCtr(key: Data(reversedRelay.prefix(32)), iv: Data(reversedRelay.suffix(16)))
+let reversedClient = Data(header.subdata(in: 8..<56).reversed())
+let clientDecryptor = try AesCtr(key: Handshake.sha256(Data(reversedClient.prefix(32)) + secret), iv: Data(reversedClient.suffix(16)))
+let reply = Data([7,0,0,0, 9,8,7,6,5,4,3])
+let serverCiphertext = try serverEncryptor.update(reply)
+var receivedReply = Data()
+for byte in serverCiphertext {
+    let translatedReply = try crypto.cltEnc.update(crypto.tgDec.update(Data([byte])))
+    receivedReply.append(try clientDecryptor.update(translatedReply))
+}
+assert(receivedReply == reply)
 let oversize = try Handshake.generateRelayInit(protoTag: handshake.protoTag, dcIdx: 2)
 let badSplitter = try MsgSplitter(relayInit: oversize, proto: ProtocolConstants.protoPaddedIntermediateInt)
 do { _ = try badSplitter.split(Data(count: ProtocolConstants.maximumBufferedBytes + 1)); fatalError("Unbounded packet accepted") } catch LocalProxyProtocolError.invalidPacket { }
@@ -55,6 +73,50 @@ print("AES vector, proxy handshake and bounded packet splitting passed")
 '''
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "transport-checks.swift"
+            path.write_text(production + checks, encoding="utf-8")
+            result = subprocess.run(["swift", str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_timeout_retries_alternate_and_safe_failure_codes(self):
+        production = "\n".join(p.read_text(encoding="utf-8") for p in sorted(SOURCES.glob("*.swift")))
+        checks = r'''
+// This extension exercises the production timeout closure without waiting or
+// connecting to Telegram. .invalid is reserved and never names a real server.
+extension LocalWebSocketBridge {
+    static func checkTimeoutRetry() {
+        let queue = DispatchQueue(label: "proxy.timeout.test")
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        queue.sync {
+            var failures: [LocalWebSocketProxyFailure] = []
+            var closedCount = 0
+            let connection = NWConnection(host: "127.0.0.1", port: 9, using: .tcp)
+            let bridge = LocalWebSocketBridge(connection: connection, secret: Data(count: 16), session: session, queue: queue, opened: { _ in fatalError("No live server expected") }, failed: { failures.append($0) }, transferred: { _, _ in }, closed: { closedCount += 1 })
+            bridge.domains = ["first.invalid", "second.invalid"]
+            bridge.connectNextDomain()
+            let firstTask = bridge.webSocket
+            assert(bridge.attempt == 1 && !bridge.isClosed)
+            bridge.timeout!.perform()
+            assert(bridge.attempt == 2 && !bridge.isClosed && bridge.webSocket !== firstTask)
+            bridge.timeout!.perform()
+            assert(bridge.isClosed && closedCount == 1 && failures == [.timeout, .timeout])
+            bridge.failedToConnect(error: URLError(.cannotFindHost))
+            assert(closedCount == 1 && failures.count == 2)
+        }
+    }
+}
+LocalWebSocketBridge.checkTimeoutRetry()
+assert(LocalWebSocketProxyFailure.classify(URLError(.cannotFindHost), fallback: .upgrade) == .dns)
+assert(LocalWebSocketProxyFailure.classify(URLError(.serverCertificateUntrusted), fallback: .upgrade) == .tls)
+assert(LocalWebSocketProxyFailure.classify(URLError(.networkConnectionLost), fallback: .closed) == .network)
+assert(LocalWebSocketProxyFailure.classify(URLError(.badServerResponse), fallback: .closed) == .upgrade)
+// Untrusted descriptions/domains must never become UI diagnostics.
+let arbitrary = NSError(domain: "private-value", code: NSURLErrorTimedOut, userInfo: [NSLocalizedDescriptionKey: "sensitive-value"])
+assert(LocalWebSocketProxyFailure.classify(arbitrary, fallback: .webSocketRead) == .webSocketRead)
+print("Alternate hostname retry and fixed failure codes passed")
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "proxy-timeout-checks.swift"
             path.write_text(production + checks, encoding="utf-8")
             result = subprocess.run(["swift", str(path)], capture_output=True, text=True, timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
