@@ -8,6 +8,7 @@ import TelegramPresentationData
 import ItemListUI
 import AccountContext
 import MyakoGramWebSocketProxy
+import MtProtoKit
 
 private struct LocalProxyArguments {
     let update: (Int32, Bool) -> Void
@@ -176,6 +177,16 @@ public func myakoGramWebSocketProxyController(context: AccountContext) -> ViewCo
     return controller
 }
 
+private func localProxyDiagnosticDatacenterIPs(_ context: MTContext) -> [Int: [String]] {
+    var ips: [Int: [String]] = [:]
+    context.enumerateAddressSetsForDatacenters { dc, set, _ in
+        guard (1...5).contains(dc) else { return }
+        let addresses = set.addressList as? [MTDatacenterAddress] ?? []
+        ips[dc] = addresses.filter { $0.port == 443 && !$0.cdn && $0.secret == nil }.compactMap { $0.ip }.filter { !$0.contains(":") }
+    }
+    return ips
+}
+
 private func localProxyLicenseController(context: AccountContext) -> ViewController {
     let signal = context.sharedContext.presentationData |> map { data -> (ItemListControllerState, (ItemListNodeState, Any)) in
         return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text("MIT"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: [LocalProxyEntry.info(4, myakoGramLocalProxyLicense)], style: .blocks), LocalProxyArguments(update: { _, _ in }, license: {}, action: { _ in })))
@@ -188,7 +199,10 @@ private func localProxyDiagnosticsController(context: AccountContext) -> ViewCon
     let report = Promise<String>("")
     let refresh: (Bool) -> Void = { start in
         let completion: (String) -> Void = { value in report.set(.single(value)) }
-        if start { LocalWebSocketProxy.shared.beginDiagnostics(russian: ru, completion: completion) }
+        if start {
+            let ips = localProxyDiagnosticDatacenterIPs(context.account.network.context)
+            LocalWebSocketProxy.shared.beginDiagnostics(russian: ru, datacenterId: context.account.network.datacenterId, datacenterIPs: ips, testing: context.account.network.context.isTestingEnvironment, completion: completion)
+        }
         else { LocalWebSocketProxy.shared.diagnosticReport(russian: ru, completion: completion) }
     }
     let arguments = LocalProxyArguments(update: { _, _ in }, license: {}, action: { id in
@@ -218,7 +232,7 @@ private func localProxyDiagnosticsController(context: AccountContext) -> ViewCon
                 }
             }
         })
-        let instructions = ru ? "Запись выключена по умолчанию. Сначала выключите VPN и включите встроенный прокси. Нажмите «Новая проверка», вернитесь в чат и отправьте сообщение. Через 20–30 с откройте этот экран, обновите и скопируйте отчёт. Для сравнения с VPN сделайте отдельную запись.\n\nЖурнал хранится только в памяти: до 256 событий, максимум 5 минут, до закрытия приложения или очистки. Уход в фон останавливает запись. Переписка, ключи, IP устройства, имена и аккаунты не записываются. Отчёт никуда не отправляется автоматически.\n\nПри появлении целевого адреса отдельно проверяются DNS, TCP, TLS и два адреса WSS с более долгим ожиданием. Пробы не используют аккаунт или MTProto-пакеты и не подтверждают доставку сообщения. Проверка TLS остаётся системной." : "Recording is off by default. Turn VPN off and enable the built-in proxy first. Tap New Check, return to a chat and send a message. After 20–30 s, return here, refresh and copy the report. Record a separate check with VPN for comparison.\n\nThe memory-only journal holds up to 256 events for at most 5 minutes, until the app exits or you clear it. Backgrounding stops recording. It excludes messages, keys, device IPs, names and accounts. Nothing is uploaded automatically.\n\nOnce a target is known, independent probes check DNS, TCP, TLS and both WSS hosts with a longer deadline. They use no account data or MTProto packets and do not confirm message delivery. System TLS validation remains enabled."
+        let instructions = ru ? "Запись выключена по умолчанию. Сначала выключите VPN и включите встроенный прокси. Нажмите «Новая проверка», вернитесь в чат и отправьте сообщение. Через 40–45 с откройте этот экран, обновите и скопируйте отчёт. Для сравнения с VPN сделайте отдельную запись.\n\nЖурнал хранится только в памяти: до 256 последних событий и 64 ключевых результатов, максимум 5 минут, до закрытия приложения или очистки. Уход в фон останавливает запись. Переписка, ключи, IP устройства, имена и аккаунты не записываются. Отчёт никуда не отправляется автоматически.\n\nПри появлении целевого адреса отдельно проверяются DNS, TCP, TLS и два адреса WSS с ожиданием до 30 с. Добавлены контроль www.apple.com и проверка публичного адреса из конфигурации Telegram без DNS. Пробы не используют аккаунт или MTProto-пакеты и не подтверждают доставку сообщения. Проверка TLS остаётся системной." : "Recording is off by default. Turn VPN off and enable the built-in proxy first. Tap New Check, return to a chat and send a message. After 40–45 s, return here, refresh and copy the report. Record a separate check with VPN for comparison.\n\nThe memory-only journal holds up to 256 recent events and 64 retained results for at most 5 minutes, until the app exits or you clear it. Backgrounding stops recording. It excludes messages, keys, device IPs, names and accounts. Nothing is uploaded automatically.\n\nOnce a target is known, independent probes check DNS, TCP, TLS and both WSS hosts with a 30 s deadline. Checks also include www.apple.com and a public address from Telegram configuration without DNS. They use no account data or MTProto packets and do not confirm message delivery. System TLS validation remains enabled."
         let entries: [LocalProxyEntry] = [
             .info(4, instructions),
             .action(7, ru ? "Новая проверка (5 минут)" : "New Check (5 minutes)"),

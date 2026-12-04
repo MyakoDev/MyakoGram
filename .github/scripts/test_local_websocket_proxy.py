@@ -17,6 +17,28 @@ class LocalProxyTests(unittest.TestCase):
         result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-target", "arm64-apple-ios13.0", "-sdk", sdk] + [str(p) for p in sorted(SOURCES.glob("*.swift"))], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_datacenter_address_api_import_and_typecheck(self):
+        # Type-check the actual UI helper against the production ObjC address
+        # headers and exact MTContext selector, without building SettingsUI.
+        screen = (ROOT / "submodules/SettingsUI/Sources/MyakoGramWebSocketProxyController.swift").read_text(encoding="utf-8")
+        helper = screen[screen.index("private func localProxyDiagnosticDatacenterIPs"):screen.index("private func localProxyLicenseController")]
+        headers = ROOT / "submodules/MtProtoKit/PublicHeaders/MtProtoKit"
+        context = (headers / "MTContext.h").read_text(encoding="utf-8")
+        selector = next(line for line in context.splitlines() if "enumerateAddressSetsForDatacenters:" in line)
+        sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            header = '#import <Foundation/Foundation.h>\n'
+            for name in ["MTDatacenterAddress.h", "MTDatacenterAddressSet.h"]:
+                header += '#import "' + (headers / name).as_posix() + '"\n'
+            header += '@interface MTContext : NSObject\n' + selector + '\n@end\n'
+            (directory / "Types.h").write_text(header, encoding="utf-8")
+            (directory / "module.modulemap").write_text('module DiagnosticTypes { header "Types.h" export * }\n', encoding="utf-8")
+            path = directory / "check.swift"
+            path.write_text("import Foundation\nimport DiagnosticTypes\n" + helper, encoding="utf-8")
+            result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-target", "arm64-apple-ios13.0", "-sdk", sdk, "-I", str(directory), str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_crypto_and_fragmented_transport(self):
         production = "\n".join((SOURCES / name).read_text(encoding="utf-8") for name in ["Protocol.swift", "AesCtr.swift", "Handshake.swift", "MsgSplitter.swift"])
         checks = r'''
@@ -149,6 +171,11 @@ assert(safe.contains("URL(-1001)>POSIX(60)"))
 assert(!safe.contains("PRIVATE_") && !safe.contains("secret.example"))
 assert(ProxyDiagnosticLog.safeHost("kws2.web.telegram.org") != nil)
 assert(ProxyDiagnosticLog.safeHost("kws2-1.web.telegram.org") != nil)
+assert(ProxyDiagnosticLog.safeHost("www.apple.com") != nil)
+assert(ProxyDiagnosticLog.publicIPv4("149.154.167.91"))
+for ip in ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.1.1", "100.64.0.1", "198.18.0.1", "192.0.2.1", "224.0.0.1", "0.0.0.0", "example.org", "::1", "149.154.167.091"] {
+    assert(!ProxyDiagnosticLog.publicIPv4(ip))
+}
 for host in ["kws2.web.telegram.org.evil", "kws2.web.telegram.org@evil", "kws2.web.telegram.org?secret=x", "192.0.2.1"] {
     assert(ProxyDiagnosticLog.safeHost(host) == nil)
 }
@@ -159,9 +186,27 @@ log.timing(stage: .tls, start: Date(timeIntervalSince1970: 0), end: nil, reused:
 assert(log.report(russian: false).contains("stage=tls finished=0 probe=0 reused=0 started=1"))
 log.record(.probeOpened, stage: .webSocketConnect, fields: [.probe: 1, .elapsedMs: 6200])
 assert(log.report(russian: false).contains("exceeding the normal 5000 ms deadline"))
-for _ in 0..<300 { log.record(.snapshot) }
+log.record(.probeOpened, stage: .dns, fields: [.probe: 1, .status: 0, .ipv4: 1, .elapsedMs: 19])
+log.record(.deadlineExpired, stage: .tcp, fields: [.probe: 1, .deadlineMs: 15000])
+log.record(.deadlineExpired, stage: .tls, fields: [.probe: 1, .deadlineMs: 15000])
+for _ in 0..<2000 { log.record(.handshakeValid) }
 assert(log.report(russian: false).contains("events=256"))
 assert(!log.report(russian: false).contains("dropped=0"))
+let flooded = log.report(russian: false)
+let retained = flooded.components(separatedBy: "--- retained independent probes and path ---")[1].components(separatedBy: "--- recent events ---")[0]
+assert(retained.contains("probeOpened stage=dns elapsedMs=19 ipv4=1 probe=1 status=0"))
+assert(retained.contains("deadlineExpired stage=tcp deadlineMs=15000 probe=1"))
+assert(retained.contains("deadlineExpired stage=tls deadlineMs=15000 probe=1"))
+assert(flooded.contains("handshakeValid=2000"))
+assert(flooded.contains("wss_opened=0"))
+assert(!flooded.contains("PRIVATE_") && !flooded.contains("secret.example"))
+log.record(.probeOpened, stage: .tcp, host: "www.apple.com", fields: [.probe: 1, .control: 1, .directIP: 0])
+log.record(.probeOpened, stage: .tcp, host: "kws2.web.telegram.org", fields: [.probe: 1, .control: 0, .directIP: 1])
+let variants = log.report(russian: false)
+assert(variants.contains("host=www.apple.com control=1 directIP=0 probe=1"))
+assert(variants.contains("host=kws2.web.telegram.org control=0 directIP=1 probe=1"))
+for attempt in 1...100 { log.record(.probeFailed, stage: .webSocketConnect, attempt: attempt, fields: [.probe: 1]) }
+assert(log.report(russian: false).contains("retained=64"))
 log.stop()
 let stopped = log.report(russian: false)
 log.record(.operationFailed)
@@ -172,6 +217,7 @@ log.timing(stage: .dns, start: nil, end: nil, reused: false, context: context)
 assert(log.report(russian: false) == restarted) // ignore old capture callbacks
 log.clear()
 assert(log.report(russian: false).contains("recording=false") && log.report(russian: false).contains("events=0"))
+assert(log.report(russian: false).contains("retained=0"))
 print("Diagnostic opt-in, bounds, privacy and missing metrics checks passed")
 '''
         with tempfile.TemporaryDirectory() as temp:
@@ -228,21 +274,33 @@ session.invalidateAndCancel()
 extension LocalWebSocketProxy {
     static func checkLateMetrics() {
         let owner = LocalWebSocketProxy()
-        let session = URLSession(configuration: .ephemeral)
+        let session = owner.session
+        let other = URLSession(configuration: Self.sessionConfiguration(diagnostic: true), delegate: owner, delegateQueue: nil)
         let task = session.webSocketTask(with: URL(string: "wss://kws2.web.telegram.org/apiws")!, protocols: ["binary"])
+        let otherTask = other.webSocketTask(with: URL(string: "wss://kws2.web.telegram.org/apiws")!, protocols: ["binary"])
+        assert(session.configuration.httpMaximumConnectionsPerHost == 16)
+        assert(other.configuration.httpMaximumConnectionsPerHost == 2)
+        assert(other.configuration.timeoutIntervalForRequest == 25)
+        assert(ProxyTaskKey(session, task) != ProxyTaskKey(other, task))
         owner.queue.sync {
             owner.diagnosticLog.start()
-            owner.rememberTask(task, connection: 3, attempt: 2, probe: true)
+            owner.rememberTask(task, connection: 3, attempt: 2, probe: true, session: session)
+            owner.rememberTask(otherTask, connection: 4, attempt: 1, probe: true, session: other)
+            assert(owner.diagnosticContexts.count == 2)
             assert(owner.clients.isEmpty)
         }
         owner.urlSession(session, task: task, didFinishCollecting: URLSessionTaskMetrics())
+        owner.urlSession(other, task: otherTask, didFinishCollecting: URLSessionTaskMetrics())
         owner.queue.sync {
             let report = owner.diagnosticLog.report(russian: false)
             assert(report.contains("c=3 a=2 metricsUnavailable"))
+            assert(report.contains("c=4 a=1 metricsUnavailable"))
             owner.stopDiagnosticCapture()
         }
         task.cancel(with: .goingAway, reason: nil)
+        otherTask.cancel(with: .goingAway, reason: nil)
         session.invalidateAndCancel()
+        other.invalidateAndCancel()
     }
 }
 LocalWebSocketProxy.checkLateMetrics()

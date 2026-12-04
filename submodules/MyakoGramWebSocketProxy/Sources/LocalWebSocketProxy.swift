@@ -3,6 +3,15 @@ import Network
 import Security
 import Darwin
 
+private struct ProxyTaskKey: Hashable {
+    let session: ObjectIdentifier
+    let task: Int
+    init(_ session: URLSession, _ task: URLSessionTask) {
+        self.session = ObjectIdentifier(session)
+        self.task = task.taskIdentifier
+    }
+}
+
 public struct LocalWebSocketProxyEndpoint: Equatable {
     public let port: Int32
     public let secret: Data
@@ -59,24 +68,33 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
     private var statisticsUpdate: DispatchWorkItem?
     private let diagnosticLog = ProxyDiagnosticLog()
     private var diagnosticSequence = 0
-    private var diagnosticContexts: [Int: ProxyDiagnosticContext] = [:]
-    private var diagnosticContextOrder: [Int] = []
+    private var diagnosticContexts: [ProxyTaskKey: ProxyDiagnosticContext] = [:]
+    private var diagnosticContextOrder: [ProxyTaskKey] = []
     private var diagnosticExpiry: DispatchWorkItem?
     private var diagnosticPath: NWPathMonitor?
     private var diagnosticProbeStarted = false
-    private var diagnosticProbes: [Int: (URLSessionWebSocketTask, DispatchWorkItem, TimeInterval)] = [:]
+    private var diagnosticProbes: [ProxyTaskKey: (URLSessionWebSocketTask, DispatchWorkItem, TimeInterval)] = [:]
+    private var diagnosticSession: URLSession?
+    private var diagnosticDatacenterIPs: [Int: [String]] = [:]
     private var diagnosticConnections: [UUID: (NWConnection, DispatchWorkItem)] = [:]
     private var diagnosticDNSTimeout: DispatchWorkItem?
     private var diagnosticDNSInFlight = false
     private lazy var session: URLSession = {
+        return URLSession(configuration: LocalWebSocketProxy.sessionConfiguration(diagnostic: false), delegate: self, delegateQueue: nil)
+    }()
+
+    private static func sessionConfiguration(diagnostic: Bool) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 12
-        configuration.timeoutIntervalForResource = 24 * 60 * 60
+        configuration.timeoutIntervalForRequest = diagnostic ? 25 : 12
+        configuration.timeoutIntervalForResource = diagnostic ? 30 : 24 * 60 * 60
+        // The listener admits at most 16 clients. Do not silently queue some of
+        // them behind URLSession's default six HTTP/1.1 connections per host.
+        configuration.httpMaximumConnectionsPerHost = diagnostic ? 2 : 16
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
-        return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
-    }()
+        return configuration
+    }
 
     public func observe(_ observer: @escaping (LocalWebSocketProxyState, LocalWebSocketProxyEndpoint?) -> Void) {
         self.queue.async {
@@ -89,11 +107,20 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
         self.queue.async { self.startOnQueue() }
     }
 
-    public func beginDiagnostics(russian: Bool, completion: @escaping (String) -> Void) {
+    public func beginDiagnostics(russian: Bool, datacenterId: Int? = nil, datacenterIPs: [Int: [String]] = [:], testing: Bool = false, completion: @escaping (String) -> Void) {
         self.queue.async {
             self.stopDiagnosticCapture()
             self.diagnosticLog.start()
             self.diagnosticProbeStarted = false
+            self.diagnosticDatacenterIPs = datacenterIPs.filter { (1...5).contains($0.key) }.mapValues { Array($0.filter(ProxyDiagnosticLog.publicIPv4).prefix(1)) }
+            self.diagnosticSession = URLSession(configuration: Self.sessionConfiguration(diagnostic: true), delegate: self, delegateQueue: nil)
+            self.diagnosticLog.record(.snapshot, fields: [.httpSlots: self.session.configuration.httpMaximumConnectionsPerHost])
+            self.startDiagnosticConnection(host: "www.apple.com", tls: false, control: true)
+            self.startDiagnosticConnection(host: "www.apple.com", tls: true, control: true)
+            if let dc = datacenterId, (1...5).contains(dc) {
+                self.diagnosticProbeStarted = true
+                self.startDiagnosticBatch(host: "kws\(dc).web.telegram.org", path: testing ? "/apiws_test" : "/apiws")
+            }
             self.diagnosticLog.record(.snapshot, fields: [.ready: self.endpoint == nil ? 0 : 1, .clients: self.clients.count])
             for bridge in self.clients.values {
                 bridge.diagnosticSnapshot()
@@ -108,7 +135,7 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
                 guard let self, self.diagnosticLog.capture == capture else { return }
                 let status: Int
                 switch path.status { case .satisfied: status = 1; case .unsatisfied: status = 0; case .requiresConnection: status = 2; @unknown default: status = -1 }
-                self.diagnosticLog.record(.pathChanged, fields: [.status: status, .wifi: path.usesInterfaceType(.wifi) ? 1 : 0, .cellular: path.usesInterfaceType(.cellular) ? 1 : 0, .wired: path.usesInterfaceType(.wiredEthernet) ? 1 : 0, .other: path.usesInterfaceType(.other) ? 1 : 0, .expensive: path.isExpensive ? 1 : 0, .constrained: path.isConstrained ? 1 : 0])
+                self.diagnosticLog.record(.pathChanged, fields: [.status: status, .wifi: path.usesInterfaceType(.wifi) ? 1 : 0, .cellular: path.usesInterfaceType(.cellular) ? 1 : 0, .wired: path.usesInterfaceType(.wiredEthernet) ? 1 : 0, .other: path.usesInterfaceType(.other) ? 1 : 0, .expensive: path.isExpensive ? 1 : 0, .constrained: path.isConstrained ? 1 : 0, .supportsIPv4: path.supportsIPv4 ? 1 : 0, .supportsIPv6: path.supportsIPv6 ? 1 : 0, .supportsDNS: path.supportsDNS ? 1 : 0])
             }
             monitor.start(queue: self.queue)
             let expiry = DispatchWorkItem { [weak self] in self?.stopDiagnosticCapture() }
@@ -146,17 +173,20 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
             connection.cancel()
         }
         self.diagnosticConnections.removeAll()
-        for (_, (task, timeout, _)) in self.diagnosticProbes {
+        for (key, (task, timeout, _)) in self.diagnosticProbes {
             timeout.cancel()
-            self.diagnosticLog.record(.probeCancelled, stage: .webSocketConnect, fields: [.probe: 1])
+            self.diagnosticLog.record(.probeCancelled, stage: .webSocketConnect, attempt: self.diagnosticContexts[key]?.attempt ?? 0, host: task.originalRequest?.url?.host, fields: [.probe: 1])
             task.cancel(with: .goingAway, reason: nil)
         }
         self.diagnosticProbes.removeAll()
+        self.diagnosticSession?.invalidateAndCancel()
+        self.diagnosticSession = nil
+        self.diagnosticDatacenterIPs.removeAll()
         self.diagnosticLog.stop()
     }
 
-    private func rememberTask(_ task: URLSessionWebSocketTask, connection: Int, attempt: Int, probe: Bool = false) {
-        let id = task.taskIdentifier
+    private func rememberTask(_ task: URLSessionWebSocketTask, connection: Int, attempt: Int, probe: Bool = false, session: URLSession? = nil) {
+        let id = ProxyTaskKey(session ?? self.session, task)
         if self.diagnosticContexts[id] == nil { self.diagnosticContextOrder.append(id) }
         self.diagnosticContexts[id] = ProxyDiagnosticContext(connection: connection, attempt: attempt, capture: self.diagnosticLog.capture, probe: probe)
         while self.diagnosticContextOrder.count > 256 {
@@ -164,13 +194,21 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
         }
         if !probe, self.diagnosticLog.recording, !self.diagnosticProbeStarted, let host = ProxyDiagnosticLog.safeHost(task.originalRequest?.url?.host) {
             self.diagnosticProbeStarted = true
-            let primary = host.replacingOccurrences(of: "-1.web.telegram.org", with: ".web.telegram.org")
-            self.startDiagnosticDNS(host: primary)
-            self.startDiagnosticConnection(host: primary, tls: false)
-            self.startDiagnosticConnection(host: primary, tls: true)
-            self.startDiagnosticProbe(host: primary, path: task.originalRequest?.url?.path == "/apiws_test" ? "/apiws_test" : "/apiws", attempt: 1)
-            self.startDiagnosticProbe(host: primary.replacingOccurrences(of: ".web.telegram.org", with: "-1.web.telegram.org"), path: task.originalRequest?.url?.path == "/apiws_test" ? "/apiws_test" : "/apiws", attempt: 2)
+            self.startDiagnosticBatch(host: host, path: task.originalRequest?.url?.path == "/apiws_test" ? "/apiws_test" : "/apiws")
         }
+    }
+
+    private func startDiagnosticBatch(host: String, path: String) {
+        let primary = host.replacingOccurrences(of: "-1.web.telegram.org", with: ".web.telegram.org")
+        self.startDiagnosticDNS(host: primary)
+        self.startDiagnosticConnection(host: primary, tls: false)
+        self.startDiagnosticConnection(host: primary, tls: true)
+        if let dc = Int(primary.dropFirst(3).prefix(1)), let ip = self.diagnosticDatacenterIPs[dc]?.first {
+            self.startDiagnosticConnection(host: primary, tls: false, ip: ip)
+            self.startDiagnosticConnection(host: primary, tls: true, ip: ip)
+        }
+        self.startDiagnosticProbe(host: primary, path: path, attempt: 1)
+        self.startDiagnosticProbe(host: primary.replacingOccurrences(of: ".web.telegram.org", with: "-1.web.telegram.org"), path: path, attempt: 2)
     }
 
     private func startDiagnosticDNS(host: String) {
@@ -218,7 +256,9 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
         }
     }
 
-    private func startDiagnosticConnection(host: String, tls: Bool) {
+    private func startDiagnosticConnection(host: String, tls: Bool, ip: String? = nil, control: Bool = false) {
+        guard ProxyDiagnosticLog.safeHost(host) != nil else { return }
+        if let ip, !ProxyDiagnosticLog.publicIPv4(ip) { return }
         let options: NWProtocolTLS.Options?
         if tls {
             let value = NWProtocolTLS.Options()
@@ -227,15 +267,18 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
             options = value
         } else { options = nil }
         let parameters = NWParameters(tls: options, tcp: NWProtocolTCP.Options())
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: 443, using: parameters)
+        let connection = NWConnection(host: NWEndpoint.Host(ip ?? host), port: 443, using: parameters)
         let id = UUID()
         let capture = self.diagnosticLog.capture
         let stage: ProxyDiagnosticStage = tls ? .tls : .tcp
         let startedAt = ProcessInfo.processInfo.systemUptime
-        self.diagnosticLog.record(.probeStarted, stage: stage, host: host, fields: [.probe: 1, .deadlineMs: 15000])
+        let base: [ProxyDiagnosticField: Int] = [.probe: 1, .deadlineMs: 30000, .control: control ? 1 : 0, .directIP: ip == nil ? 0 : 1]
+        self.diagnosticLog.record(.probeStarted, stage: stage, host: host, fields: base)
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, let (connection, _) = self.diagnosticConnections.removeValue(forKey: id) else { return }
-            self.diagnosticLog.record(.deadlineExpired, stage: stage, host: host, fields: [.probe: 1, .deadlineMs: 15000, .elapsedMs: max(0, Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))])
+            var fields = base
+            fields[.elapsedMs] = max(0, Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))
+            self.diagnosticLog.record(.deadlineExpired, stage: stage, host: host, fields: fields)
             connection.stateUpdateHandler = nil
             connection.cancel()
         }
@@ -243,13 +286,15 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
         connection.stateUpdateHandler = { [weak self, weak connection] state in
             guard let self, let connection, self.diagnosticLog.capture == capture, self.diagnosticConnections[id] != nil else { return }
             let elapsed = max(0, Int((ProcessInfo.processInfo.systemUptime - startedAt) * 1000))
+            var fields = base
+            fields[.elapsedMs] = elapsed
             switch state {
             case .ready:
-                self.diagnosticLog.record(.probeOpened, stage: stage, host: host, fields: [.probe: 1, .elapsedMs: elapsed])
+                self.diagnosticLog.record(.probeOpened, stage: stage, host: host, fields: fields)
             case let .failed(error):
-                self.diagnosticLog.record(.probeFailed, stage: stage, host: host, fields: [.probe: 1, .elapsedMs: elapsed], error: error)
+                self.diagnosticLog.record(.probeFailed, stage: stage, host: host, fields: fields, error: error)
             case let .waiting(error):
-                self.diagnosticLog.record(.operationFailed, stage: stage, host: host, fields: [.probe: 1, .elapsedMs: elapsed], error: error)
+                self.diagnosticLog.record(.operationFailed, stage: stage, host: host, fields: fields, error: error)
                 return
             default: return
             }
@@ -257,27 +302,28 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
             connection.stateUpdateHandler = nil
             connection.cancel()
         }
-        self.queue.asyncAfter(deadline: .now() + 15, execute: timeout)
+        self.queue.asyncAfter(deadline: .now() + 30, execute: timeout)
         connection.start(queue: self.queue)
     }
 
     private func startDiagnosticProbe(host: String, path: String, attempt: Int) {
-        guard ProxyDiagnosticLog.safeHost(host) != nil, let url = URL(string: "wss://\(host)\(path)") else { return }
-        let task = self.session.webSocketTask(with: url, protocols: ["binary"])
-        self.rememberTask(task, connection: 0, attempt: attempt, probe: true)
+        guard ProxyDiagnosticLog.safeHost(host) != nil, let session = self.diagnosticSession, let url = URL(string: "wss://\(host)\(path)") else { return }
+        let task = session.webSocketTask(with: url, protocols: ["binary"])
+        self.rememberTask(task, connection: 0, attempt: attempt, probe: true, session: session)
         let timeout = DispatchWorkItem { [weak self] in
-            self?.finishDiagnosticProbe(task, opened: false, error: URLError(.timedOut), deadline: true)
+            self?.finishDiagnosticProbe(task, session: session, opened: false, error: URLError(.timedOut), deadline: true)
         }
-        self.diagnosticProbes[task.taskIdentifier] = (task, timeout, ProcessInfo.processInfo.systemUptime)
-        self.diagnosticLog.record(.probeStarted, stage: .webSocketConnect, attempt: attempt, host: host, fields: [.probe: 1, .deadlineMs: 15000])
-        self.queue.asyncAfter(deadline: .now() + 15, execute: timeout)
+        self.diagnosticProbes[ProxyTaskKey(session, task)] = (task, timeout, ProcessInfo.processInfo.systemUptime)
+        self.diagnosticLog.record(.probeStarted, stage: .webSocketConnect, attempt: attempt, host: host, fields: [.probe: 1, .deadlineMs: 30000])
+        self.queue.asyncAfter(deadline: .now() + 30, execute: timeout)
         task.resume()
     }
 
-    private func finishDiagnosticProbe(_ task: URLSessionWebSocketTask, opened: Bool, error: Error? = nil, deadline: Bool = false) {
-        guard let (_, timeout, start) = self.diagnosticProbes.removeValue(forKey: task.taskIdentifier), let context = self.diagnosticContexts[task.taskIdentifier] else { return }
+    private func finishDiagnosticProbe(_ task: URLSessionWebSocketTask, session: URLSession, opened: Bool, error: Error? = nil, deadline: Bool = false) {
+        let key = ProxyTaskKey(session, task)
+        guard let (_, timeout, start) = self.diagnosticProbes.removeValue(forKey: key), let context = self.diagnosticContexts[key] else { return }
         timeout.cancel()
-        let fields: [ProxyDiagnosticField: Int] = [.probe: 1, .elapsedMs: max(0, Int((ProcessInfo.processInfo.systemUptime - start) * 1000)), .deadlineMs: 15000]
+        let fields: [ProxyDiagnosticField: Int] = [.probe: 1, .elapsedMs: max(0, Int((ProcessInfo.processInfo.systemUptime - start) * 1000)), .deadlineMs: 30000]
         self.diagnosticLog.record(deadline ? .deadlineExpired : (opened ? .probeOpened : .probeFailed), stage: .webSocketConnect, attempt: context.attempt, host: task.originalRequest?.url?.host, fields: fields, error: error)
         // A probe never sends an MTProto header, account data or message payload.
         task.cancel(with: .goingAway, reason: nil)
@@ -391,8 +437,8 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
 
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol negotiatedProtocol: String?) {
         self.queue.async {
-            if self.diagnosticProbes[webSocketTask.taskIdentifier] != nil {
-                self.finishDiagnosticProbe(webSocketTask, opened: true)
+            if self.diagnosticProbes[ProxyTaskKey(session, webSocketTask)] != nil {
+                self.finishDiagnosticProbe(webSocketTask, session: session, opened: true)
                 return
             }
             self.clients.values.first(where: { $0.webSocket === webSocketTask })?.didOpen()
@@ -401,11 +447,11 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
 
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
         self.queue.async {
-            if self.diagnosticProbes[webSocketTask.taskIdentifier] != nil {
-                self.finishDiagnosticProbe(webSocketTask, opened: false)
+            if self.diagnosticProbes[ProxyTaskKey(session, webSocketTask)] != nil {
+                self.finishDiagnosticProbe(webSocketTask, session: session, opened: false)
                 return
             }
-            if let context = self.diagnosticContexts[webSocketTask.taskIdentifier], context.capture == self.diagnosticLog.capture, !context.probe {
+            if let context = self.diagnosticContexts[ProxyTaskKey(session, webSocketTask)], context.capture == self.diagnosticLog.capture, !context.probe {
                 self.diagnosticLog.record(.connectionClosed, stage: .forwarding, connection: context.connection, attempt: context.attempt, fields: [.closeCode: closeCode.rawValue])
             }
             self.clients.values.first(where: { $0.webSocket === webSocketTask })?.failedToConnect()
@@ -414,11 +460,11 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         self.queue.async {
-            if let context = self.diagnosticContexts[task.taskIdentifier], context.capture == self.diagnosticLog.capture {
+            if let context = self.diagnosticContexts[ProxyTaskKey(session, task)], context.capture == self.diagnosticLog.capture {
                 self.diagnosticLog.record(.taskCompleted, stage: .webSocketConnect, connection: context.connection, attempt: context.attempt, fields: [.probe: context.probe ? 1 : 0], error: error)
             }
-            if let task = task as? URLSessionWebSocketTask, self.diagnosticProbes[task.taskIdentifier] != nil {
-                self.finishDiagnosticProbe(task, opened: false, error: error)
+            if let task = task as? URLSessionWebSocketTask, self.diagnosticProbes[ProxyTaskKey(session, task)] != nil {
+                self.finishDiagnosticProbe(task, session: session, opened: false, error: error)
                 return
             }
             self.clients.values.first(where: { $0.webSocket === task })?.failedToConnect(error: error)
@@ -427,7 +473,7 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         self.queue.async {
-            guard let context = self.diagnosticContexts[task.taskIdentifier], context.capture == self.diagnosticLog.capture else { return }
+            guard let context = self.diagnosticContexts[ProxyTaskKey(session, task)], context.capture == self.diagnosticLog.capture else { return }
             if metrics.transactionMetrics.isEmpty {
                 self.diagnosticLog.record(.metricsUnavailable, stage: .webSocketConnect, connection: context.connection, attempt: context.attempt, fields: [.probe: context.probe ? 1 : 0])
             }
@@ -447,7 +493,7 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
     // system's default trust/hostname checks; no authentication delegate exists.
     public func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         self.queue.async {
-            if let context = self.diagnosticContexts[task.taskIdentifier], context.capture == self.diagnosticLog.capture {
+            if let context = self.diagnosticContexts[ProxyTaskKey(session, task)], context.capture == self.diagnosticLog.capture {
                 self.diagnosticLog.record(.operationFailed, stage: .http, connection: context.connection, attempt: context.attempt, fields: [.probe: context.probe ? 1 : 0, .httpStatus: response.statusCode])
             }
         }
