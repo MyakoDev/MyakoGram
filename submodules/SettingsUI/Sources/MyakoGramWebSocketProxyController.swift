@@ -69,6 +69,33 @@ private func localProxySettingsUpdated(_ previous: ProxySettings, id: Int32, ena
     return value
 }
 
+private func localProxyConnectionText(_ connection: ConnectionStatus, localSelected: Bool, webSocketConnected: Bool, ru: Bool) -> String {
+    let text: String
+    if localSelected && !webSocketConnected {
+        if case .waitingForNetwork = connection {
+            text = ru ? "ожидание сети" : "waiting for network"
+        } else {
+            // MTProto reports a connected TCP socket to 127.0.0.1 before
+            // the bridge establishes its external WebSocket connection.
+            text = ru ? "нет соединения через встроенный прокси" : "no connection through built-in proxy"
+        }
+    } else {
+        switch connection {
+        case let .online(proxyAddress):
+            if localSelected {
+                // An open transport is not proof of message delivery.
+                text = proxyAddress == "127.0.0.1" ? (ru ? "WebSocket открыт" : "WebSocket open") : (ru ? "переключение на встроенный прокси" : "switching to built-in proxy")
+            } else {
+                text = ru ? "подключён" : "connected"
+            }
+        case .updating: text = ru ? "синхронизация" : "updating"
+        case .connecting: text = ru ? "подключение" : "connecting"
+        case .waitingForNetwork: text = ru ? "ожидание сети" : "waiting for network"
+        }
+    }
+    return "Telegram: " + text
+}
+
 public func myakoGramWebSocketProxyController(context: AccountContext) -> ViewController {
     var push: ((ViewController) -> Void)?
     let settings = context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings]) |> map { view in
@@ -86,19 +113,22 @@ public func myakoGramWebSocketProxyController(context: AccountContext) -> ViewCo
         let phase: String
         switch status.phase {
         case "starting": phase = ru ? "Запускается" : "Starting"
-        case "listening": phase = ru ? "Запущен, ожидает подключения" : "Listening"
+        case "listening": phase = ru ? "Запущен, WebSocket не подключён" : "Running, WebSocket disconnected"
         case "connected": phase = ru ? "WebSocket подключён" : "WebSocket connected"
         case "suspended": phase = ru ? "Приостановлен в фоне" : "Suspended in background"
         case "failed": phase = ru ? "Ошибка запуска, повтор через 15 с" : "Start failed, retry in 15 s"
         default: phase = ru ? "Остановлен" : "Stopped"
         }
-        let online: Bool
-        switch connection { case .online, .updating: online = true; default: online = false }
+        let localSelected: Bool
+        if let active = settings.effectiveActiveServer, let local = settings.localWebSocketServer {
+            localSelected = active == local
+        } else { localSelected = false }
+        let webSocketConnected = status.phase == "connected" && settings.effectiveActiveServer == status.server
         let latency = status.handshakeMilliseconds.map { " · TLS/WSS: \($0) ms" } ?? ""
-        let connectionText = ru ? (online ? "Telegram: подключён" : "Telegram: нет соединения") : (online ? "Telegram: connected" : "Telegram: disconnected")
+        let connectionText = localProxyConnectionText(connection, localSelected: localSelected, webSocketConnected: webSocketConnected, ru: ru)
         let route: String
-        if let active = settings.effectiveActiveServer {
-            route = active == status.server ? (ru ? "Маршрут: встроенный прокси" : "Route: built-in proxy") : (ru ? "Маршрут: другой прокси" : "Route: another proxy")
+        if settings.effectiveActiveServer != nil {
+            route = localSelected ? (ru ? "Маршрут: встроенный прокси" : "Route: built-in proxy") : (ru ? "Маршрут: другой прокси" : "Route: another proxy")
         } else { route = ru ? "Маршрут: прямое соединение" : "Route: direct connection" }
         let sent = ByteCountFormatter.string(fromByteCount: status.sentBytes, countStyle: .binary)
         let received = ByteCountFormatter.string(fromByteCount: status.receivedBytes, countStyle: .binary)

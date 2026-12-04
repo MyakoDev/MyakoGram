@@ -19,6 +19,8 @@ class ProxyBootstrapTests(unittest.TestCase):
         helpers += source[source.index("private func automaticProxyParseServers"):source.index("private func automaticProxySortedAvailableServers")]
         screen = (ROOT / "submodules/SettingsUI/Sources/MyakoGramWebSocketProxyController.swift").read_text(encoding="utf-8")
         helpers += screen[screen.index("private func localProxySettingsUpdated"):screen.index("public func myakoGramWebSocketProxyController")]
+        network = (ROOT / "submodules/TelegramCore/Sources/Network/Network.swift").read_text(encoding="utf-8")
+        helpers += network[network.index("public enum ConnectionStatus:"):network.index("public func legacy_unarchiveDeprecated")]
         fixture = r"""
 import Foundation
 private let automaticProxyStoredServerLimit = 40
@@ -109,6 +111,16 @@ var direct = ProxySettings()
 direct.localWebSocketPreviousServer = manual[0] // stale older selection
 let started = localProxySettingsUpdated(direct, id: 0, enabled: true)
 assert(started.localWebSocketPreviousServer == nil && started.activeServer == nil)
+// A local TCP socket must not masquerade as an external Telegram connection.
+let localOnline = ConnectionStatus.online(proxyAddress: "127.0.0.1")
+assert(localProxyConnectionText(localOnline, localSelected: true, webSocketConnected: false, ru: true) == "Telegram: нет соединения через встроенный прокси")
+assert(localProxyConnectionText(localOnline, localSelected: true, webSocketConnected: false, ru: false) == "Telegram: no connection through built-in proxy")
+assert(localProxyConnectionText(localOnline, localSelected: true, webSocketConnected: true, ru: true) == "Telegram: WebSocket открыт")
+assert(localProxyConnectionText(.online(proxyAddress: nil), localSelected: true, webSocketConnected: true, ru: false) == "Telegram: switching to built-in proxy")
+assert(localProxyConnectionText(.updating(proxyAddress: "127.0.0.1"), localSelected: true, webSocketConnected: true, ru: true) == "Telegram: синхронизация")
+assert(localProxyConnectionText(.online(proxyAddress: "manual.example.org"), localSelected: false, webSocketConnected: false, ru: false) == "Telegram: connected")
+assert(localProxyConnectionText(.connecting(proxyAddress: nil, proxyHasConnectionIssues: false), localSelected: false, webSocketConnected: false, ru: false) == "Telegram: connecting")
+assert(localProxyConnectionText(.waitingForNetwork, localSelected: true, webSocketConnected: false, ru: true) == "Telegram: ожидание сети")
 print("Proxy helper checks passed")
 """
         with tempfile.TemporaryDirectory() as temp:
