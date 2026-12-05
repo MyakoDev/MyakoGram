@@ -193,7 +193,9 @@ for _ in 0..<2000 { log.record(.handshakeValid) }
 assert(log.report(russian: false).contains("events=256"))
 assert(!log.report(russian: false).contains("dropped=0"))
 let flooded = log.report(russian: false)
-let retained = flooded.components(separatedBy: "--- retained independent probes and path ---")[1].components(separatedBy: "--- recent events ---")[0]
+let retainedParts = flooded.components(separatedBy: "--- retained probes, path and tunnel events ---")
+assert(retainedParts.count == 2, "Retained diagnostic section is missing")
+let retained = retainedParts[1].components(separatedBy: "--- recent events ---")[0]
 assert(retained.contains("probeOpened stage=dns elapsedMs=19 ipv4=1 probe=1 status=0"))
 assert(retained.contains("deadlineExpired stage=tcp deadlineMs=15000 probe=1"))
 assert(retained.contains("deadlineExpired stage=tls deadlineMs=15000 probe=1"))
@@ -363,7 +365,7 @@ extension DatacenterWebSocketTunnel {
         server.stateUpdateHandler = { state in
             guard case .ready = state, let port = server.port else { return }
             let upstream = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
-            let relay = DatacenterWebSocketTunnel(host: host, upstream: upstream, queue: tunnelTestQueue)!
+            let relay = DatacenterWebSocketTunnel(host: host, upstream: upstream, queue: tunnelTestQueue, splitTLS: false)!
             tunnel = relay
             relay.start { port in
                 guard let port else { fatalError("Local CONNECT listener failed") }
