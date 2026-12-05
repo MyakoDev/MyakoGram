@@ -16,16 +16,16 @@ enum ProxyDiagnosticEvent: String {
     case firstClientData, firstServerData, operationFailed, connectionClosed
     case handshakeRejected, datacenterRejected, cryptoFailed, packetRejected
     case pathChanged, taskCompleted, metrics, metricsUnavailable
-    case probeStarted, probeOpened, probeFailed, probeCancelled
+    case probeStarted, probeOpened, probeFailed, probeCancelled, tunnelState, routeSkipped
 }
 
 enum ProxyDiagnosticField: String {
     case deadlineMs, elapsedMs, bytes, sentBytes, receivedBytes, dc, media, test
     case ready, clients, connected, started, finished, durationMs, reused
     case status, wifi, cellular, wired, other, expensive, constrained
-    case httpStatus, closeCode, probe, preexisting
+    case httpStatus, closeCode, probe, preexisting, tunnelStep
     case ipv4, ipv6, binaryProtocol
-    case control, directIP, supportsIPv4, supportsIPv6, supportsDNS, httpSlots
+    case control, directIP, sharedAddress, tls12Only, splitTLS, supportsIPv4, supportsIPv6, supportsDNS, httpSlots
 }
 
 struct ProxyDiagnosticContext {
@@ -44,9 +44,12 @@ final class ProxyDiagnosticLog {
     private var lines: [String] = []
     private var dropped = 0
     private var retainedResults: [String: String] = [:]
+    private var trustResults: [String: String] = [:]
+    private var sniResults: [String: String] = [:]
     private var totals: [ProxyDiagnosticEvent: Int] = [:]
     private var seedAttempts = 0
     private var seedReplies = 0
+    private var sharedReplies: [String: Int] = [:]
     private var lastTimeout: (ProxyDiagnosticStage, Int, Int)?
     private var slowProbeMilliseconds: Int?
 
@@ -57,9 +60,12 @@ final class ProxyDiagnosticLog {
         self.lines.removeAll(keepingCapacity: true)
         self.dropped = 0
         self.retainedResults.removeAll(keepingCapacity: true)
+        self.trustResults.removeAll(keepingCapacity: true)
+        self.sniResults.removeAll(keepingCapacity: true)
         self.totals.removeAll(keepingCapacity: true)
         self.seedAttempts = 0
         self.seedReplies = 0
+        self.sharedReplies.removeAll()
         self.lastTimeout = nil
         self.slowProbeMilliseconds = nil
         self.record(.captureStarted)
@@ -76,9 +82,12 @@ final class ProxyDiagnosticLog {
         self.lines.removeAll(keepingCapacity: false)
         self.dropped = 0
         self.retainedResults.removeAll(keepingCapacity: false)
+        self.trustResults.removeAll(keepingCapacity: false)
+        self.sniResults.removeAll(keepingCapacity: false)
         self.totals.removeAll(keepingCapacity: false)
         self.seedAttempts = 0
         self.seedReplies = 0
+        self.sharedReplies.removeAll()
         self.lastTimeout = nil
         self.slowProbeMilliseconds = nil
     }
@@ -86,8 +95,12 @@ final class ProxyDiagnosticLog {
     static func safeHost(_ host: String?) -> String? {
         guard let host else { return nil }
         if host == "www.apple.com" { return host }
+        let officialNames = ["pluto", "venus", "aurora", "vesta", "flora"]
         for dc in 1...5 {
-            for suffix in ["", "-1"] where host == "kws\(dc)\(suffix).web.telegram.org" { return host }
+            for suffix in ["", "-1"] {
+                if host == "kws\(dc)\(suffix).web.telegram.org" { return host }
+                if host == "\(officialNames[dc - 1])\(suffix).web.telegram.org" { return host }
+            }
         }
         return nil
     }
@@ -151,19 +164,42 @@ final class ProxyDiagnosticLog {
             if event == .attemptStarted { self.seedAttempts += 1 }
             if event == .firstServerData { self.seedReplies += 1 }
         }
+        if event == .firstServerData, fields[.sharedAddress] == 1, let host = Self.safeHost(host) {
+            self.sharedReplies[host, default: 0] += 1
+        }
         let line = parts.joined(separator: " ")
+        if event == .tunnelState, let step = fields[.tunnelStep], (19...22).contains(step),
+           let host = Self.safeHost(host) {
+            let key = "\(connection).\(attempt).\(host)"
+            if self.sniResults[key] != nil || self.sniResults.count < 64 { self.sniResults[key] = line }
+        }
         // Repeated real connections can fill the recent-event ring in seconds.
         // Keep the bounded, one-shot probe results and latest path separately.
         // Keys come only from typed events/stages and the probe attempt number.
-        if fields[.probe] == 1 || event == .pathChanged {
+        if fields[.probe] == 1 || event == .pathChanged || event == .tunnelState {
             let variant = fields[.httpStatus] == nil ? "timing" : "httpStatus"
-            let key = "\(stage.rawValue).\(attempt).\(event.rawValue).\(variant).\(fields[.control] ?? 0).\(fields[.directIP] ?? 0)"
+            let key = "\(stage.rawValue).\(attempt).\(event.rawValue).\(variant).\(fields[.control] ?? 0).\(fields[.directIP] ?? 0).\(event == .tunnelState ? (Self.safeHost(host) ?? "") : "").\(fields[.tunnelStep] ?? 0).\(fields[.tls12Only] ?? 0).\(fields[.splitTLS] ?? 0)"
             if self.retainedResults[key] != nil || self.retainedResults.count < Self.maximumRetainedResults {
                 self.retainedResults[key] = line
             }
         }
         if self.lines.count == Self.maximumEvents { self.lines.removeFirst(); self.dropped += 1 }
         self.lines.append(line)
+    }
+
+    // Only a certificate digest and numeric trust result are retained, never DER or names.
+    func recordTrust(context: ProxyDiagnosticContext, host: String?, fingerprint: Data?, certificateCount: Int, valid: Bool, errorCode: Int?) {
+        guard self.recording, context.capture == self.capture, let host = Self.safeHost(host) else { return }
+        let digest: String
+        if let fingerprint, fingerprint.count == 32 {
+            digest = fingerprint.map { String(format: "%02x", $0) }.joined()
+        } else {
+            digest = "unavailable"
+        }
+        let key = "\(context.connection).\(context.attempt).\(host)"
+        guard self.trustResults[key] != nil || self.trustResults.count < 32 else { return }
+        let code = errorCode.map { String($0) } ?? "none"
+        self.trustResults[key] = "c=\(context.connection) a=\(context.attempt) host=\(host) probe=\(context.probe ? 1 : 0) certs=\(certificateCount) trust_valid=\(valid ? 1 : 0) trust_error=\(code) leaf_sha256=\(digest)"
     }
 
     func timing(stage: ProxyDiagnosticStage, start: Date?, end: Date?, reused: Bool, context: ProxyDiagnosticContext) {
@@ -175,6 +211,8 @@ final class ProxyDiagnosticLog {
 
     func report(russian: Bool) -> String {
         var summary: [String] = []
+        summary.append(russian ? "SNI: tunnelStep=19 — имя совпало с адресом подключения; 20 — другое имя; 21 — имя отсутствует; 22 — определить не удалось. Проверяется только первый TLS ClientHello на локальном туннеле; содержимое и посторонние имена не сохраняются. routeSkipped: status=1 — пара имя/IP временно пропущена после подтверждённого несовпадения сертификата." : "SNI tunnelStep: 19=expected hostname, 20=different hostname, 21=no hostname, 22=unavailable. Only the first ClientHello in a local tunnel is inspected; payloads and unrelated names are not stored. routeSkipped status=1 temporarily skips a host/IP pair after a confirmed hostname mismatch.")
+        summary.append(russian ? "tunnelStep: 1=локальный порт готов, 2=ошибка порта, 3=клиент принят, 4=ошибка CONNECT, 5=CONNECT отклонён, 6=CONNECT принят, 7=TCP к адресу открыт, 8=ожидание TCP, 9=ошибка TCP, 10=получены данные от адреса, 11=получены данные от клиента, 12/13=ошибка чтения от адреса/клиента, 14/15=закрытие от адреса/клиента, 16/17=ошибка отправки к адресу/клиенту, 18=начальный TLS-запрос разделён. Это не содержит содержимое соединения." : "tunnelStep: 1=listener ready, 2=listener error, 3=client accepted, 4=CONNECT read error, 5=CONNECT rejected, 6=CONNECT accepted, 7=upstream ready, 8=upstream waiting, 9=upstream error, 10=upstream data, 11=client data, 12/13=upstream/client read error, 14/15=upstream/client EOF, 16/17=upstream/client send error, 18=ClientHello split. No payloads are logged.")
         if let (stage, connection, attempt) = self.lastTimeout {
             summary.append("last_application_deadline: stage=\(stage.rawValue) c=\(connection) a=\(attempt)")
             if stage == .localHandshake {
@@ -192,10 +230,25 @@ final class ProxyDiagnosticLog {
         summary.append(russian ? "Проба DNS: status=0 — успех, ipv4/ipv6 — число адресов без самих IP. pathChanged: status=1 — сеть доступна, 0 — недоступна, 2 — требуется подключение. TCP-метрика connectStart/End может включать TLS. Независимые пробы могут использовать другой путь, чем системный HTTP-прокси; сравнивайте их с метриками реальной попытки." : "DNS probe: status=0 is success; ipv4/ipv6 count addresses without logging IPs. pathChanged: status=1 available, 0 unavailable, 2 requires connection. The TCP connectStart/End metric can encompass TLS. Independent probes may use a different path from a system HTTP proxy; compare them with actual task metrics.")
         let counts = self.totals.keys.sorted(by: { $0.rawValue < $1.rawValue }).map { "\($0.rawValue)=\(self.totals[$0] ?? 0)" }.joined(separator: " ")
         summary.append(russian ? "control=1 — контроль www.apple.com; directIP=1 — публичный адрес из конфигурации Telegram без DNS, с проверкой TLS по исходному имени. Сам IP не записывается. Адрес MTProto может не обслуживать WSS: отрицательная проба TLS по нему сама по себе не доказывает ошибку DNS." : "control=1 checks www.apple.com; directIP=1 uses a public address from Telegram configuration without DNS, verifying TLS against the original hostname. The IP is not logged. An MTProto address may not serve WSS; a failed TLS probe alone does not prove a DNS fault.")
+        summary.append(russian ? "sharedAddress=1 — реальная попытка через публичный адрес 149.154.167.220. firstServerData подтверждает данные сервера, а самопроверка дополнительно сверяет ответ и nonce." : "sharedAddress=1 marks a real attempt through public IP 149.154.167.220. firstServerData indicates server data; the self-test also verifies the reply and nonce.")
+        summary.append(russian ? "tls12Only=1 — отдельная попытка с TLS 1.2 и штатной проверкой сертификата; splitTLS=1 — отдельная попытка с раздельной отправкой начального TLS-запроса без изменения его байтов." : "tls12Only=1 marks a separate TLS 1.2 attempt; splitTLS=1 marks a separate attempt splitting the initial TLS request without changing its bytes.")
         let milestones = "transport_totals: handshakes=\(self.totals[.handshakeValid] ?? 0) wss_opened=\(self.totals[.webSocketOpened] ?? 0) relay_sent=\(self.totals[.relaySent] ?? 0) first_server_data=\(self.totals[.firstServerData] ?? 0)"
         let seedCounts = "seed_wss_attempts=\(self.seedAttempts) seed_first_server_data=\(self.seedReplies)"
-        let header = ["MyakoGram proxy diagnostics v2", "recording=\(self.recording) capture=\(self.capture) events=\(self.lines.count) dropped=\(self.dropped) retained=\(self.retainedResults.count)", "memory_only=true payloads=false keys=false account_ids=false", "normal_wss_deadline_ms=5000 local_header_deadline_ms=15000 dns_probe_deadline_ms=15000 transport_probe_deadline_ms=30000", milestones, seedCounts, "capture_totals: " + counts]
+        let sharedCounts = self.sharedReplies.keys.sorted().map { "\($0)=\(self.sharedReplies[$0] ?? 0)" }.joined(separator: " ")
+        let header = ["MyakoGram proxy diagnostics v2", "recording=\(self.recording) capture=\(self.capture) events=\(self.lines.count) dropped=\(self.dropped) retained=\(self.retainedResults.count)", "memory_only=true payloads=false keys=false account_ids=false", "normal_wss_deadline_ms=5000 local_header_deadline_ms=15000 dns_probe_deadline_ms=15000 transport_probe_deadline_ms=30000", milestones, seedCounts, "shared_server_data: " + sharedCounts, "capture_totals: " + counts]
         let results = self.retainedResults.keys.sorted().compactMap { self.retainedResults[$0] }
-        return (header + summary + ["--- retained independent probes and path ---"] + results + ["--- recent events ---"] + self.lines).joined(separator: "\n")
+        let trust = self.trustResults.keys.sorted().compactMap { self.trustResults[$0] }
+        summary.append(russian ? "Сертификаты: отпечаток SHA-256 и отдельный результат системной оценки, без содержимого сертификата. Если записи нет, сведения не были зафиксированы; это не указывает причину. Окончательное решение о соединении остаётся за iOS." : "Certificates: SHA-256 fingerprint and a separate system trust evaluation, without certificate contents. A missing entry means the information was not recorded and does not establish a cause. iOS makes the final connection decision.")
+        var reportLines = header
+        reportLines.append(contentsOf: summary)
+        reportLines.append("--- certificate trust observations ---")
+        reportLines.append(contentsOf: trust)
+        reportLines.append("--- observed TLS SNI ---")
+        reportLines.append(contentsOf: self.sniResults.keys.sorted().compactMap { self.sniResults[$0] })
+        reportLines.append("--- retained probes, path and tunnel events ---")
+        reportLines.append(contentsOf: results)
+        reportLines.append("--- recent events ---")
+        reportLines.append(contentsOf: self.lines)
+        return reportLines.joined(separator: "\n")
     }
 }

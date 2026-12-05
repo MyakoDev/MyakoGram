@@ -545,7 +545,13 @@ func initializedNetwork(accountId: AccountRecordId, arguments: NetworkInitializa
                 ]
             }
             
-            LocalWebSocketProxy.shared.setDatacenterSeeds(seedAddressList, testing: testingEnvironment)
+            // Only the local WebSocket transport uses this additional WSS-capable
+            // endpoint. Keep MTContext's direct Telegram seed addresses unchanged.
+            var localProxySeeds = seedAddressList
+            if !testingEnvironment {
+                for id in 1...5 { localProxySeeds[id, default: []].append("149.154.167.220") }
+            }
+            LocalWebSocketProxy.shared.setDatacenterSeeds(localProxySeeds, testing: testingEnvironment)
             for (id, ips) in seedAddressList {
                 context.setSeedAddressSetForDatacenterWithId(id, seedAddressSet: MTDatacenterAddressSet(addressList: ips.map { MTDatacenterAddress(ip: $0, port: 443, preferForMedia: false, restrictToTcp: false, cdn: false, preferForProxy: false, secret: nil) }))
             }

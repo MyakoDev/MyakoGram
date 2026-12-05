@@ -230,9 +230,52 @@ print("Diagnostic opt-in, bounds, privacy and missing metrics checks passed")
             result = subprocess.run(["swift", str(path)], capture_output=True, text=True, timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_sni_observation_and_retention(self):
+        production = "\n".join((SOURCES / name).read_text(encoding="utf-8") for name in (
+            "ProxyDiagnosticLog.swift", "TLSClientHelloObserver.swift",
+        ))
+        checks = r'''
+func hello(_ host: String?) -> Data {
+    let name = Array((host ?? "").utf8)
+    var extensions: [UInt8] = []
+    if host != nil {
+        let entry = [UInt8(0), UInt8(name.count >> 8), UInt8(name.count & 255)] + name
+        let list = [UInt8(entry.count >> 8), UInt8(entry.count & 255)] + entry
+        extensions = [0, 0, UInt8(list.count >> 8), UInt8(list.count & 255)] + list
+    }
+    let body = [UInt8(3), 3] + Array(repeating: UInt8(0), count: 32) + [0, 0, 2, 0x13, 1, 1, 0, UInt8(extensions.count >> 8), UInt8(extensions.count & 255)] + extensions
+    let handshake = [UInt8(1), UInt8(body.count >> 16), UInt8((body.count >> 8) & 255), UInt8(body.count & 255)] + body
+    return Data([22, 3, 3, UInt8(handshake.count >> 8), UInt8(handshake.count & 255)] + handshake)
+}
+let host = "kws3.web.telegram.org"
+let record = hello(host)
+var observer = TLSClientHelloObserver()
+assert(observer.receive(Data(record.prefix(13)), complete: false, expectedHost: host) == nil)
+assert(observer.receive(Data(record.dropFirst(13)), complete: false, expectedHost: host) == 19)
+var different = TLSClientHelloObserver()
+assert(different.receive(hello("telegram.org"), complete: false, expectedHost: host) == 20)
+var missing = TLSClientHelloObserver()
+assert(missing.receive(hello(nil), complete: false, expectedHost: host) == 21)
+var malformed = TLSClientHelloObserver()
+assert(malformed.receive(Data([22, 3, 3, 255, 255]), complete: false, expectedHost: host) == 22)
+let log = ProxyDiagnosticLog()
+log.start()
+log.record(.tunnelState, stage: .tcp, connection: 1, attempt: 2, host: host, fields: [.tunnelStep: 19])
+for _ in 0..<300 { log.record(.snapshot) }
+assert(log.report(russian: false).contains("host=kws3.web.telegram.org tunnelStep=19"))
+log.clear()
+assert(!log.report(russian: false).contains("host=kws3.web.telegram.org tunnelStep=19"))
+print("SNI observation and bounded retention passed")
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "sni-checks.swift"
+            path.write_text(production + checks, encoding="utf-8")
+            result = subprocess.run(["swift", str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_seed_routes_and_urlsession_connect_tunnel(self):
         production = "\n".join((SOURCES / name).read_text(encoding="utf-8") for name in (
-            "ProxyDiagnosticLog.swift", "DatacenterWebSocketTunnel.swift",
+            "ProxyDiagnosticLog.swift", "TLSClientHelloObserver.swift", "DatacenterWebSocketTunnel.swift",
         ))
         checks = r'''
 let book = DatacenterWebSocketRoutes()
@@ -255,6 +298,28 @@ assert(book.candidates(DatacenterWebSocketDestination(dc: 203, media: false, tes
 assert(book.candidates(DatacenterWebSocketDestination(dc: 6, media: false, testing: false), allowSeeds: { _ in true }).isEmpty)
 book.resetPreferences()
 assert(book.candidates(dc2, allowSeeds: { _ in true }).first == first)
+
+// The validated shared endpoint remains preferred for DC2/DC4, never remapping DC3.
+book.configure([2: ["149.154.167.50", "95.161.76.100", "149.154.167.220"],
+                3: ["149.154.175.100", "149.154.167.220"],
+                4: ["149.154.167.91", "149.154.167.220"]], testing: false)
+let dc3 = DatacenterWebSocketDestination(dc: 3, media: false, testing: false)
+let dc4 = DatacenterWebSocketDestination(dc: 4, media: false, testing: false)
+let shared2 = DatacenterWebSocketRoute("kws2.web.telegram.org", address: "149.154.167.220")
+let shared3 = DatacenterWebSocketRoute("kws3.web.telegram.org", address: "149.154.167.220")
+let shared4 = DatacenterWebSocketRoute("kws4.web.telegram.org", address: "149.154.167.220")
+assert(book.candidates(dc2, allowSeeds: { _ in true })[1] == shared2)
+assert(book.candidates(dc3, allowSeeds: { _ in true })[1] == shared3)
+assert(book.candidates(dc4, allowSeeds: { _ in true })[1] == shared4)
+book.rejectHostnameMismatch(shared3, testing: false, now: 100)
+assert(book.isRejected(DatacenterWebSocketRoute(shared3.host, address: shared3.address, tls12Only: true), testing: false, now: 101))
+assert(!book.isRejected(shared2, testing: false, now: 101))
+assert(!book.isRejected(shared4, testing: false, now: 101))
+assert(!book.isRejected(shared3, testing: true, now: 101))
+assert(!book.isRejected(shared3, testing: false, now: 160))
+book.rejectHostnameMismatch(shared3, testing: false, now: 200)
+book.clearRejected()
+assert(!book.isRejected(shared3, testing: false, now: 201))
 
 func accepts(_ line: String) -> Bool {
     DatacenterWebSocketTunnel.accepts(Data((line + "\r\n\r\n").utf8), host: first.host)
