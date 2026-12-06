@@ -57,6 +57,12 @@ func titlePanelForChatPresentationInterfaceState(_ chatPresentationInterfaceStat
         inhibitTitlePanelDisplay = true
     case let .customChatContents(customChatContents):
         switch customChatContents.kind {
+        case .localChat:
+            guard chatPresentationInterfaceState.pinnedMessage != nil else { return nil }
+            if let currentPanel = currentPanel as? ChatPinnedMessageTitlePanelNode { return currentPanel }
+            let panel = ChatPinnedMessageTitlePanelNode(context: context, animationCache: controllerInteraction?.presentationContext.animationCache, animationRenderer: controllerInteraction?.presentationContext.animationRenderer)
+            panel.interfaceInteraction = interfaceInteraction
+            return panel
         case .hashTagSearch:
             break
         case .quickReplyMessageInput:

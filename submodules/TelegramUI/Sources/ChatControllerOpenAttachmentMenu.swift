@@ -168,7 +168,9 @@ extension ChatControllerImpl {
         }
                 
         let buttons: Signal<([AttachmentButtonType], [AttachmentButtonType], AttachmentButtonType?), NoError>
-        if let peer = self.presentationInterfaceState.renderedPeer?.peer, !isScheduledMessages, !peer.isDeleted {
+        if self.localChatContents != nil {
+            buttons = .single(([.gallery, .file, .audio], [.gallery, .file, .audio], .gallery))
+        } else if let peer = self.presentationInterfaceState.renderedPeer?.peer, !isScheduledMessages, !peer.isDeleted {
             buttons = combineLatest(
                 self.context.engine.messages.attachMenuBots(),
                 self.context.engine.accountData.shortcutMessageList(onlyRemote: true) |> take(1)
@@ -1354,7 +1356,7 @@ extension ChatControllerImpl {
             paidMediaAllowed: paidMediaAllowed,
             subject: subject,
             sendPaidMessageStars: self.presentationInterfaceState.sendPaidMessageStars?.value,
-            saveEditedPhotos: saveEditedPhotos
+            saveEditedPhotos: self.localChatContents == nil && saveEditedPhotos
         )
         controller.openBoost = { [weak self, weak controller] in
             if let self {
@@ -1953,6 +1955,7 @@ extension ChatControllerImpl {
                 storeCapturedMedia = peer.id.namespace != Namespaces.Peer.SecretChat
                 hasSchedule = strongSelf.presentationInterfaceState.subject != .scheduledMessages && peer.id.namespace != Namespaces.Peer.SecretChat && strongSelf.presentationInterfaceState.sendPaidMessageStars == nil
             }
+            if strongSelf.localChatContents != nil { storeCapturedMedia = false; hasSchedule = false }
             let inputText = strongSelf.presentationInterfaceState.interfaceState.effectiveInputState.inputText
             
             presentedLegacyCamera(context: strongSelf.context, peer: strongSelf.presentationInterfaceState.renderedPeer?.peer, chatLocation: strongSelf.chatLocation, cameraView: cameraView, menuController: nil, parentController: strongSelf, attachmentController: self?.attachmentController, editingMedia: false, saveCapturedPhotos: storeCapturedMedia, mediaGrouping: true, initialCaption: inputText, hasSchedule: hasSchedule, enablePhoto: enablePhoto, enableVideo: enableVideo, sendPaidMessageStars: strongSelf.presentationInterfaceState.sendPaidMessageStars?.value ?? 0, sendMessagesWithSignals: { [weak self] signals, silentPosting, scheduleTime, parameters in

@@ -123,6 +123,12 @@ import AdsInfoScreen
 
 extension ChatControllerImpl {
     func navigationButtonAction(_ action: ChatNavigationButtonAction) {
+        if let local = self.localChatContents {
+            switch action {
+            case .openChatInfo, .edit: local.openLocalProfile(); return
+            default: break
+            }
+        }
         switch action {
         case .spacer, .toggleInfoPanel:
             break

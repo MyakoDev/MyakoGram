@@ -610,3 +610,75 @@ Commit/push разрешены текущим поручением. Разреш
 ### 06.12.2026 — разрешённый повтор после исправления экрана
 
 После готового исправления пользователь явно разрешил запуск компиляции. Это разрешение на один дополнительный полный workflow_dispatch с use_bazel_cache=true; дальнейшие повторы не разрешены. Запуск принят HTTP 204: сборка №24 https://github.com/MyakoDev/MyakoGram/actions/runs/47686884451, исходный коммит 3e00699bc3e598949bd5e46d4bcc672d4bbc3efc. API подтвердил head_sha и queued. Результат компиляции пока неизвестен, IPA ещё не получен; успешная компиляция не будет подтверждением работоспособности на iPhone. Длительное наблюдение за компиляцией не возобновляется. Изменения пользователя и стабильный тег не затрагиваются.
+
+
+### 06.12.2026 — локальные чаты на нативном ChatController
+
+Новое поручение из присланного текста и трёх скриншотов: заменить прежний отдельный демо-редактор нативной перепиской, вход через стандартное меню создания сообщения, профиль с кнопкой «ещё», две стрелки отправки. Разрешены commit/push и ОДНА новая полноценная сборка use_bazel_cache=true после предварительной проверки. Для этой переработки workflow_dispatch пока не отправлялся; прошлые разрешения на повторы не используются. Длительное наблюдение за компиляцией по прежней просьбе пользователя не возобновляется.
+
+Перед переработкой создана резервная ветка codex/before-native-local-chats на 8676d65536488c482686bf7b556428237e9ce38f. GitHub API подтвердил success предыдущей сборки №24 https://github.com/MyakoDev/MyakoGram/actions/runs/47686884451 для 3e00699bc3e598949bd5e46d4bcc672d4bbc3efc: она компилировала прежний редактор, а не текущую переработку. Стабильный тег proxy-stable-v1 повторно сверён локально и через ls-remote: commit 6dd55f04a6212bc66c572195cff0b534130f46c1, tag object 09a54e21a1d3ceb4705686ddda66a0adc2f9bb45. Тег не перемещался и не удалялся.
+
+Создание перенесено в штатный ComposeController рядом с группой/контактом/каналом. Отдельный пункт «Локальные чаты» в настройках MyakoGram и прежние UIKit-формы удалены. Новые чаты появляются в основном списке «Все чаты», с постоянной отметкой в названии строки и превью; в папки, поиск по облачным чатам и счётчики реальных непрочитанных они не включаются. На строках отключены обычные серверные действия/превью. После создания открывается настоящий ChatControllerImpl с отдельным ChatCustomContentsKind.localChat и собственным MessageHistoryView. Используются его стандартные пузырьки, фон, верхняя панель, поле ввода, клавиатура emoji/стикеров, медиавыбор, голосовая запись, проигрыватели и анимации.
+
+Две стрелки встроены в штатную панель ввода: вверх — исходящее, вниз — входящее; обе проходят через обычный механизм ChatController, затем локальный provider. Стрелки работают с текстом и черновиком голосовой записи. Медиа/стикеры из собственного окна выбора используют последнюю выбранную сторону; сторона любого сохранённого сообщения меняется через контекстное меню. Добавлены ответы на обе стороны, нативное редактирование текста/форматирования/подписи, удаление, дата/время, прочтение, шесть обычных реакций и их удаление, закрепление с нативной панелью и значком. Долгое нажатие реакции открывает локальный выбор, а не запрос списка участников на сервере. Автоформатирование MyakoGram сохранено через transformEnqueueMessages. Отдельный путь отправки голосового черновика также перенаправлен в локальный provider; круглое видео не использует live upload.
+
+Экран создания/редактирования использует ItemListController, ItemListAvatarAndNameInfoItem с personName и .glass, стандартные поля, переключатели и навигацию. Доступны имя/фамилия, локальные username/отображаемый ID, фото, описание, произвольный статус, online/last seen, декоративный Premium, emoji-статус через штатный EmojiStatusSelectionController из набора аккаунта, семь цветов профиля, цветные обои через WallpaperGalleryController и фотообои. Есть предварительный просмотр в изолированном временном хранилище. Профиль открывается по имени/аватару в чате и использует нативные элементы; кнопка «ещё» — тот же PeerInfoHeaderButtonNode, что в обычном профиле, с редактированием и полным удалением. Все изменения применяются после «Готово» и обновляют открытый чат/список/профиль. Системный выбор фото и даты обёрнут в существующий LegacyController. Темы, RU/EN и существующее оформление используются из presentationData; совпадение с референсами на устройстве ещё не проверено.
+
+Изоляция: профили/сообщения не записываются в peer/message таблицы Postbox; у чата UUID, у нативного отображения отдельный namespace Empty и проверяемое 48-битное соответствие UUID. Отображаемый ID не участвует в адресации. Сохранение — только account.basePath/myakogram-local-chats, атомарный JSON и защищённые UUID-файлы, исключённые из резервного копирования. Старые чаты мигрируют с сохранением UUID и присвоением стабильных индексов сообщений; дубли UUID/индексов, переполнение и повреждённые данные отклоняются без перезаписи. Pending media зарезервированы до завершения записи, затем неиспользуемые файлы очищаются вместе с локальным MediaBox-кэшем. Сохраняются выбранные фото/видео/голосовые/стикеры и inline custom emoji, их локальные ресурсы и обложки. При замене вложения прежние ресурсы этого сообщения сохраняются до удаления сообщения/чата, чтобы не потерять связанные inline emoji.
+
+Для локального режима исключены отправка/загрузка сообщений, cloud draft, typing, URL preview, inline bot/mention queries, серверные меню действий/реакций, экспорт выделенного текста в обычный ShareController и перевод через сервер. Копирование текста не передаётся Universal Clipboard. Кнопки Apple/Telegram-транскрипции скрыты для namespace Empty, обработчик голосовой транскрипции дополнительно защищён. Загрузка явно выбранного существующего стикера/emoji из набора аккаунта допустима; она получает ресурс, не отправляет текст или медиа локальной переписки. Для полностью автономного использования нужный ресурс сначала должен быть доступен. В WallpaperGalleryController обнаружены штатные записи общей темы/save/install wallpaper: новый opt-in localOnly завершает обработчик ДО этих действий и передаёт только локальные настройки. Обычное поведение галереи не меняется. Единственное изменение Postbox — public-доступ к существующему чистому withUpdatedAssociatedMessages; записи БД не добавлены.
+
+Ядро прокси, маршруты DC2/DC4, TLS, AutomaticProxyBootstrap, MtProtoKit, архив сообщений, островок MyakoGram, workflow и граница публичного/секретного Bazel-кэша не менялись. Лицензии сохранены, ссылок на репозитории в интерфейсе нет. BUILD-модули проверены: новые файлы входят в существующие Sources/**/*.swift, импорты уже покрыты прямыми зависимостями, новых сторонних пакетов нет. Текущие чужие изменения LottieCpp/dav1d, icon.png и файл с именем `") {` сохранены и не включаются в коммит.
+
+Проверки на Windows: 33 теста обнаружены, 11 прошли, 22 пропущены из-за отсутствия Swift/Apple SDK/Bazel. Пройдены проверки ручного workflow, секретов/кэша и метрик. Добавлены шесть нативных тестов реального хранилища: повторное открытие/редактирование/удаление, медиа, запреты путей/повреждений/неудачной записи/лимитов, миграция старого JSON и стабильные индексы/UUID, отказ дублирующихся индексов, новые поля/резервирование медиа/доставка уведомлений. Они ещё НЕ выполнены на macOS; входят в предварительный шаг Actions, как и iPhoneOS SDK typecheck адаптеров фото/даты и модели. tree-sitter разобрал 41 текущий затронутый Swift-файл и 6 Swift-фикстур; проверены switch по ChatCustomContentsKind и реальные сигнатуры Message/TelegramUser/PeerColor/PeerNameColor, native list items, custom contents, emoji/wallpaper и media APIs. git diff --check пройден. Это предварительная проверка исходников, а не успешная компиляция или испытание интерфейса.
+
+Оставшиеся границы: до 100 чатов и 5000 сообщений на чат, JSON 16 МБ, один импортированный файл 200 МБ; реакции ограничены шестью Unicode-значениями; полноценные папки/поиск локальных чатов и облачные функции не реализуются. Внешний вид и работа каждого нативного компонента ещё требуют iPhone. После сборки проверить: стандартное меню создания и возврат назад; две стрелки/ответы обеим сторонам/голосовой черновик; фото/видео/стикеры/emoji/форматирование и проигрывание; изменение даты/прочтения/реакции/закрепления; нажатие имени/аватара и «ещё»; все настройки профиля/обоев/preview, светлая/тёмная темы/RU/EN; сохранность после перезапуска, offline и удаление; отсутствие локального содержимого в реальных чатах; регрессия обычных чатов, архива и рабочего локального прокси с фото/видео без VPN. Новая компиляция и runtime пока не подтверждены.
+
+Точный список файлов этого этапа:
+
+- `.github/scripts/test_local_demo_chats.py`
+- `PROJECT_HISTORY.md`
+- `submodules/AccountContext/Sources/AccountContext.swift`
+- `submodules/AccountContext/Sources/ChatController.swift`
+- `submodules/ChatListUI/Sources/ChatListController.swift`
+- `submodules/ChatListUI/Sources/Node/ChatListNode.swift`
+- `submodules/ChatListUI/Sources/Node/LocalChatListEntries.swift`
+- `submodules/Postbox/Sources/Message.swift`
+- `submodules/SettingsUI/Sources/LocalDemoForm.swift`
+- `submodules/SettingsUI/Sources/LocalDemoStore.swift`
+- `submodules/SettingsUI/Sources/MyakoGramLocalChatsController.swift`
+- `submodules/SettingsUI/Sources/WhiteGramSettingsController.swift`
+- `submodules/TelegramCore/Sources/Settings/MyakoGramLocalChatRendering.swift`
+- `submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift`
+- `submodules/TelegramUI/Components/Chat/ChatEmptyNode/Sources/ChatEmptyNode.swift`
+- `submodules/TelegramUI/Components/Chat/ChatMessageInteractiveFileNode/Sources/ChatMessageInteractiveFileNode.swift`
+- `submodules/TelegramUI/Components/Chat/ChatMessageInteractiveInstantVideoNode/Sources/ChatMessageInteractiveInstantVideoNode.swift`
+- `submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift`
+- `submodules/TelegramUI/Components/ChatEntityKeyboardInputNode/Sources/ChatEntityKeyboardInputNode.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoMoreItem.swift`
+- `submodules/TelegramUI/Components/Settings/AutomaticBusinessMessageSetupScreen/Sources/AutomaticBusinessMessageSetupChatContents.swift`
+- `submodules/TelegramUI/Components/Settings/WallpaperGalleryScreen/Sources/WallpaperGalleryController.swift`
+- `submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift`
+- `submodules/TelegramUI/Sources/Chat/ChatControllerMediaRecording.swift`
+- `submodules/TelegramUI/Sources/Chat/ChatControllerNavigationButtonAction.swift`
+- `submodules/TelegramUI/Sources/Chat/ChatControllerOpenMessageContextMenu.swift`
+- `submodules/TelegramUI/Sources/Chat/UpdateChatPresentationInterfaceState.swift`
+- `submodules/TelegramUI/Sources/ChatBusinessLinkTitlePanelNode.swift`
+- `submodules/TelegramUI/Sources/ChatController.swift`
+- `submodules/TelegramUI/Sources/ChatControllerContentData.swift`
+- `submodules/TelegramUI/Sources/ChatControllerNode.swift`
+- `submodules/TelegramUI/Sources/ChatControllerOpenAttachmentMenu.swift`
+- `submodules/TelegramUI/Sources/ChatInterfaceInputContexts.swift`
+- `submodules/TelegramUI/Sources/ChatInterfaceStateAccessoryPanels.swift`
+- `submodules/TelegramUI/Sources/ChatInterfaceStateContextMenus.swift`
+- `submodules/TelegramUI/Sources/ChatInterfaceStateInputPanels.swift`
+- `submodules/TelegramUI/Sources/ChatInterfaceStateNavigationButtons.swift`
+- `submodules/TelegramUI/Sources/ChatInterfaceTitlePanelNodes.swift`
+- `submodules/TelegramUI/Sources/ChatRestrictedInputPanelNode.swift`
+- `submodules/TelegramUI/Sources/ComposeController.swift`
+- `submodules/TelegramUI/Sources/ComposeControllerNode.swift`
+- `submodules/TelegramUI/Sources/LocalChatAssetPicker.swift`
+- `submodules/TelegramUI/Sources/LocalChatContents.swift`
+- `submodules/TelegramUI/Sources/LocalChatMessageMenu.swift`
+- `submodules/TelegramUI/Sources/LocalChatProfileController.swift`
+- `submodules/TelegramUI/Sources/SharedAccountContext.swift`

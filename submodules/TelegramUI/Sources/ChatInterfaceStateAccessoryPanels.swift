@@ -71,7 +71,7 @@ func textInputAccessoryPanel(
             context: context,
             contents: .edit(ChatInputMessageAccessoryPanel.Contents.Edit(
                 id: editMessage.messageId,
-                message: nil
+                message: { if case let .customChatContents(contents) = chatPresentationInterfaceState.subject, let local = contents as? LocalChatContents { return local.message(editMessage.messageId) }; return nil }()
             )),
             chatPeerId: chatPresentationInterfaceState.chatLocation.peerId,
             action: { _ in
@@ -219,7 +219,7 @@ func textInputAccessoryPanel(
                     id: replyMessageSubject.messageId,
                     quote: replyMessageSubject.quote,
                     innerSubject: replyMessageSubject.innerSubject,
-                    message: nil
+                    message: { if case let .customChatContents(contents) = chatPresentationInterfaceState.subject, let local = contents as? LocalChatContents { return local.message(replyMessageSubject.messageId) }; return nil }()
                 )),
                 chatPeerId: chatPeerId,
                 action: { sourceView in

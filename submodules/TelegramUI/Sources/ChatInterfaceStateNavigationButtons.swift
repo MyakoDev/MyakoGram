@@ -61,6 +61,8 @@ func leftNavigationButtonForChatInterfaceState(_ presentationInterfaceState: Cha
     
     if case let .customChatContents(customChatContents) = presentationInterfaceState.subject {
         switch customChatContents.kind {
+        case .localChat:
+            break
         case .hashTagSearch:
             break
         case .quickReplyMessageInput, .businessLinkSetup:
@@ -169,6 +171,8 @@ func rightNavigationButtonForChatInterfaceState(context: AccountContext, present
     
     if case let .customChatContents(customChatContents) = presentationInterfaceState.subject {
         switch customChatContents.kind {
+        case .localChat:
+            return moreInfoNavigationButton ?? chatInfoNavigationButton
         case .hashTagSearch:
             return nil
         case let .quickReplyMessageInput(_, shortcutType):

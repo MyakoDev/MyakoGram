@@ -432,6 +432,8 @@ func inputPanelForChatPresentationIntefaceState(_ chatPresentationInterfaceState
     
     if case let .customChatContents(customChatContents) = chatPresentationInterfaceState.subject {
         switch customChatContents.kind {
+        case .localChat:
+            displayInputTextPanel = true
         case .hashTagSearch:
             displayInputTextPanel = false
         case .quickReplyMessageInput, .businessLinkSetup:

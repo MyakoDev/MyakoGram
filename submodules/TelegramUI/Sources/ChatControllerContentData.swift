@@ -1817,10 +1817,15 @@ extension ChatControllerImpl {
                 self.titleDisposable = nil
                 self.isPeerInfoReady.set(true)
                 
-                let peerView: Signal<PeerView?, NoError> = .single(nil)
+                var peerView: Signal<PeerView?, NoError> = .single(nil)
+                if case let .customChatContents(contents) = initialSubject, let local = contents as? ChatLocalContentsProtocol {
+                    peerView = local.profileUpdates |> map { _ in nil }
+                }
                 
                 if case let .customChatContents(customChatContents) = initialSubject {
                     switch customChatContents.kind {
+                    case .localChat:
+                        break
                     case .hashTagSearch:
                         break
                     case let .quickReplyMessageInput(shortcut, shortcutType):
@@ -1875,6 +1880,14 @@ extension ChatControllerImpl {
                 
                     self.state.peerView = peerView
                     self.state.renderedPeer = renderedPeer
+                    if case let .customChatContents(contents) = initialSubject, let local = contents as? ChatLocalContentsProtocol {
+                        let peer = local.localPeer
+                        var peers = SimpleDictionary<PeerId, Peer>(); peers[peer.id] = peer
+                        self.state.renderedPeer = RenderedPeer(peerId: peer.id, peers: peers, associatedMedia: [:])
+                        self.state.infoAvatar = .peer(peer: EnginePeer(peer), imageOverride: nil, contextActionIsEnabled: false, accessibilityLabel: nil)
+                        self.state.chatTitleContent = .custom(title: [ChatTitleContent.TitleTextItem(id: AnyHashable(0), content: .text([peer.firstName, peer.lastName].compactMap { $0 }.joined(separator: " ")))], subtitle: local.localStatusText, isEnabled: true)
+                    }
+
                     
                     self.isChatLocationInfoReady.set(true)
                     self.onUpdated?(previousState)

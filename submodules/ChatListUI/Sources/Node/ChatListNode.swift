@@ -485,7 +485,7 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                         hasActiveRevealControls: hasActiveRevealControls,
                         selected: selected,
                         header: nil,
-                        enabledContextActions: .auto,
+                        enabledContextActions: peer.peerId.namespace == Namespaces.Peer.Empty ? .custom([]) : .auto,
                         hiddenOffset: threadInfo?.isHidden == true && !revealed,
                         interaction: nodeInteraction
                     ), directionHint: entry.directionHint)
@@ -2117,6 +2117,8 @@ public final class ChatListNode: ListViewImpl {
         }
         |> distinctUntilChanged
         
+        let localStore = try? LocalDemoStore.shared(directory: URL(fileURLWithPath: context.account.basePath).appendingPathComponent("myakogram-local-chats"))
+        let localChats: Signal<[LocalDemoChat], NoError> = localStore?.updates ?? .single([])
         let chatListNodeViewTransition = combineLatest(queue: viewProcessingQueue,
             hideArchivedFolderByDefault,
             displayArchiveIntro,
@@ -2126,16 +2128,23 @@ public final class ChatListNode: ListViewImpl {
             self.statePromise.get(),
             contacts,
             chatListFilters,
-            accountIsPremium
+            accountIsPremium,
+            localChats
         )
-        |> mapToQueue { (hideArchivedFolderByDefault, displayArchiveIntro, storageInfo, savedMessagesPeer, updateAndFilter, state, contacts, chatListFilters, accountIsPremium) -> Signal<ChatListNodeListViewTransition, NoError> in
+        |> mapToQueue { (hideArchivedFolderByDefault, displayArchiveIntro, storageInfo, savedMessagesPeer, updateAndFilter, state, contacts, chatListFilters, accountIsPremium, localChats) -> Signal<ChatListNodeListViewTransition, NoError> in
             let (update, filter) = updateAndFilter
             
             let previousHideArchivedFolderByDefaultValue = previousHideArchivedFolderByDefault.swap(hideArchivedFolderByDefault)
             
             let innerIsMainTab = location == .chatList(groupId: .root) && chatListFilter == nil
             
-            let (rawEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab)
+            let (initialEntries, isLoading) = chatListNodeEntriesForView(view: update.list, state: state, savedMessagesPeer: savedMessagesPeer, foundPeers: state.foundPeers, hideArchivedFolderByDefault: hideArchivedFolderByDefault, displayArchiveIntro: displayArchiveIntro, mode: mode, chatListLocation: location, contacts: contacts, accountPeerId: accountPeerId, isMainTab: innerIsMainTab)
+            var rawEntries = initialEntries
+            if innerIsMainTab, case .chatList = mode, let localStore, !localChats.isEmpty {
+                rawEntries.removeAll { if case .EmptyIntro = $0 { return true }; return false }
+                rawEntries.append(contentsOf: localChatListEntries(store: localStore, chats: localChats, state: state))
+                rawEntries.sort()
+            }
             var isEmpty = true
             var entries = rawEntries.filter { entry in
                 switch entry {

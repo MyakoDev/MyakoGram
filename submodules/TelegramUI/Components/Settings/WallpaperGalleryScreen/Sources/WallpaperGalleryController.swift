@@ -192,6 +192,8 @@ public class WallpaperGalleryController: ViewController {
     private let source: WallpaperListSource
     private let mode: Mode
     public var apply: ((WallpaperGalleryEntry, WallpaperPresentationOptions, UIImage?, CGRect?, CGFloat?, Bool) -> Void)?
+    // Local editors reuse the gallery without changing account/theme/server state.
+    public var localOnly = false
     
     private var interaction: WallpaperGalleryInteraction?
     
@@ -549,6 +551,17 @@ public class WallpaperGalleryController: ViewController {
                     if !strongSelf.entries.isEmpty {
                         let entry = strongSelf.entries[centralItemNode.index]
                         let apply = strongSelf.apply
+                        if strongSelf.localOnly {
+                            var localEntry = entry
+                            if case let .wallpaper(wallpaper, message) = entry {
+                                var settings = wallpaper.settings ?? WallpaperSettings()
+                                settings.blur = options.contains(.blur)
+                                settings.motion = options.contains(.motion)
+                                localEntry = .wallpaper(wallpaper.withUpdatedSettings(settings), message)
+                            }
+                            apply?(localEntry, options, nil, centralItemNode.cropRect, centralItemNode.brightness, false)
+                            return
+                        }
                         if case .peer = strongSelf.mode {
                             if case let .wallpaper(wallpaper, _) = entry, options.contains(.blur) {
                                 var resource: MediaResource?

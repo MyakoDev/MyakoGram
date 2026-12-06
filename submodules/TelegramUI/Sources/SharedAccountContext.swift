@@ -2301,6 +2301,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return ContactMultiselectionControllerImpl(params)
     }
     
+    public func makeLocalChatController(context: AccountContext, peerId: EnginePeer.Id) -> ViewController? {
+        guard let store = try? localChatStore(context), let chat = store.chat(peerId: peerId) else { return nil }
+        return localChatController(context: context, store: store, id: chat.id)
+    }
+
     public func makeComposeController(context: AccountContext) -> ViewController {
         return ComposeControllerImpl(context: context)
     }

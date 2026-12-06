@@ -1106,6 +1106,9 @@ extension ChatControllerImpl {
                 })
             } else if case let .customChatContents(customChatContents) = strongSelf.subject {
                 switch customChatContents.kind {
+                case .localChat:
+                    customChatContents.enqueueMessages(messages: strongSelf.transformEnqueueMessages(messages, silentPosting: false))
+                    strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
                 case .hashTagSearch:
                     break
                 case .quickReplyMessageInput:
@@ -2145,6 +2148,21 @@ extension ChatControllerImpl {
                 return
             }
             
+            if let local = strongSelf.localChatContents {
+                let text = trimChatInputText(convertMarkdownToAttributes(expandedInputStateAttributedString(editMessage.inputState.inputText)))
+                let entities = generateTextEntities(text.string, enabledTypes: .all, currentEntities: generateChatInputTextEntities(text))
+                local.editMessage(id: editMessage.messageId, text: text.string, media: strongSelf.presentationInterfaceState.editMessageState?.mediaReference.map(RequestEditMessageMedia.update) ?? .keep, entities: TextEntitiesMessageAttribute(entities: entities), webpagePreviewAttribute: nil, disableUrlPreview: true)
+                var inlineStickers: [MediaId: TelegramMediaFile] = [:]
+                text.enumerateAttribute(ChatTextInputAttributes.customEmoji, in: NSRange(location: 0, length: text.length), using: { value, _, _ in
+                    if let attribute = value as? ChatTextInputTextCustomEmojiAttribute, let file = attribute.file { inlineStickers[file.fileId] = file }
+                })
+                local.persistEditedInlineMedia(id: editMessage.messageId, files: Array(inlineStickers.values))
+                strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
+                    return state.updatedInterfaceState { $0.withUpdatedEditMessage(nil) }.updatedEditMessageState(nil)
+                })
+                return
+            }
+
             let sourceMessage: Signal<EngineMessage?, NoError>
             sourceMessage = strongSelf.context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: editMessage.messageId))
             
@@ -2470,6 +2488,7 @@ extension ChatControllerImpl {
                 }
             })
         }, openPeerInfo: { [weak self] in
+            if let local = self?.localChatContents { local.openLocalProfile(); return }
             self?.navigationButtonAction(.openChatInfo(expandAvatar: false, section: nil))
         }, togglePeerNotifications: { [weak self] in
             if let strongSelf = self, let peerId = strongSelf.chatLocation.peerId {
@@ -3477,6 +3496,7 @@ extension ChatControllerImpl {
                 impl()
             }
         }, unpinAllMessages: { [weak self] in
+            if let local = self?.localChatContents { local.update { chat in for i in chat.messages.indices { chat.messages[i].pinned = false; chat.messages[i].version = (chat.messages[i].version ?? 0) &+ 1 } }; return }
             guard let strongSelf = self else {
                 return
             }

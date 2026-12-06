@@ -28,6 +28,7 @@ final class ComposeControllerNode: ASDisplayNode {
     var openCreateNewGroup: (() -> Void)?
     var openCreateNewSecretChat: (() -> Void)?
     var openCreateContact: (() -> Void)?
+    var openCreateLocalChat: (() -> Void)?
     var openCreateNewChannel: (() -> Void)?
     
     private var presentationData: PresentationData
@@ -40,6 +41,7 @@ final class ComposeControllerNode: ASDisplayNode {
         
         var openCreateNewGroupImpl: (() -> Void)?
         var openCreateContactImpl: (() -> Void)?
+        var openCreateLocalChatImpl: (() -> Void)?
         var openCreateNewChannelImpl: (() -> Void)?
         
         self.contactListNode = ContactListNode(context: context, presentation: .single(.natural(options: [
@@ -51,6 +53,9 @@ final class ComposeControllerNode: ASDisplayNode {
             }),
             ContactListAdditionalOption(title: self.presentationData.strings.Compose_NewChannel, icon: .generic(UIImage(bundleImageName: "Contact List/CreateChannelActionIcon")!), action: {
                 openCreateNewChannelImpl?()
+            }),
+            ContactListAdditionalOption(title: self.presentationData.strings.baseLanguageCode.hasPrefix("ru") ? "Создать локальный чат" : "Create Local Chat", icon: .generic(UIImage(bundleImageName: "Contact List/CreateGroupActionIcon")!), action: {
+                openCreateLocalChatImpl?()
             })
         ], includeChatList: false, topPeers: .none)), onlyWriteable: false, isGroupInvitation: false, displayPermissionPlaceholder: false)
         
@@ -71,6 +76,7 @@ final class ComposeControllerNode: ASDisplayNode {
             self?.contactListNode.listNode.clearHighlightAnimated(true)
             self?.openCreateContact?()
         }
+        openCreateLocalChatImpl = { [weak self] in self?.openCreateLocalChat?() }
         openCreateNewChannelImpl = { [weak self] in
             self?.openCreateNewChannel?()
         }

@@ -1887,6 +1887,8 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
         }
         if case let .customChatContents(customChatContents) = interfaceState.subject {
             switch customChatContents.kind {
+            case .localChat:
+                gifContent = nil
             case .quickReplyMessageInput:
                 break
             case .hashTagSearch:

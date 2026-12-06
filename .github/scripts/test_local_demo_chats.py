@@ -7,7 +7,6 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES = ROOT / "submodules/SettingsUI/Sources"
 SWIFT = shutil.which("swift")
 
 
@@ -16,7 +15,7 @@ class LocalDemoStoreTests(unittest.TestCase):
     def run_swift(self, fixture):
         with tempfile.TemporaryDirectory() as temp:
             script = Path(temp) / "main.swift"
-            script.write_text((SOURCES / "LocalDemoStore.swift").read_text(encoding="utf-8") + fixture, encoding="utf-8")
+            script.write_text((ROOT / "submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift").read_text(encoding="utf-8") + fixture, encoding="utf-8")
             result = subprocess.run([SWIFT, str(script)], capture_output=True, text=True, timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -35,10 +34,10 @@ try Data([1, 2, 3, 4]).write(to: photo)
 let token = try store.importFile(photo, ext: "jpg")
 chat.avatar = token
 var incoming = LocalDemoMessage()
-incoming.text = "Incoming"; incoming.outgoing = false
+incoming.text = "Incoming"; incoming.outgoing = false; incoming.localIndex = 1
 incoming.attachment = token; incoming.date = Date(timeIntervalSince1970: 1234567890)
 var outgoing = LocalDemoMessage()
-outgoing.text = "Outgoing"; outgoing.read = false
+outgoing.text = "Outgoing"; outgoing.read = false; outgoing.localIndex = 2
 outgoing.replyTo = incoming.id; outgoing.reaction = "👍"
 chat.messages = [incoming, outgoing]
 try store.update { $0.append(chat) }
@@ -110,13 +109,114 @@ assert(!fm.fileExists(atPath: orphanURL.path))
 assert(fm.fileExists(atPath: source.path)) // never removes arbitrary filenames
 ''')
 
+    def test_legacy_migration_and_stable_message_indices(self):
+        self.run_swift(r'''
+let fm = FileManager.default
+let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? fm.removeItem(at: root) }
+let store = try LocalDemoStore(directory: root)
+var chat = LocalDemoChat(); chat.firstName = "Legacy"
+var a = LocalDemoMessage(); a.text = "One"
+var b = LocalDemoMessage(); b.text = "Two"; b.replyTo = a.id
+chat.messages = [a, b]
+try store.update { $0 = [chat] }
+let metadata = root.appendingPathComponent("chats.json")
+var json = try JSONSerialization.jsonObject(with: Data(contentsOf: metadata)) as! [String: Any]
+var chats = json["chats"] as! [[String: Any]]
+var messages = chats[0]["messages"] as! [[String: Any]]
+for i in messages.indices { messages[i].removeValue(forKey: "localIndex") }
+chats[0]["messages"] = messages; chats[0].removeValue(forKey: "createdAt")
+json["chats"] = chats
+try JSONSerialization.data(withJSONObject: json).write(to: metadata)
+let migrated = try LocalDemoStore(directory: root)
+assert(migrated.chats[0].id == chat.id)
+assert(migrated.chats[0].messages.map { $0.localIndex! } == [1, 2])
+assert(migrated.chats[0].messages[1].replyTo == a.id)
+let peer = LocalDemoStore.peerValue(chat.id)
+assert(peer >= 0 && peer <= 0x0000ffffffffffff)
+try migrated.update { $0[0].displayId = "real-looking-display-only"; $0[0].messages.removeFirst(); $0[0].messages.append(LocalDemoMessage()) }
+assert(LocalDemoStore.peerValue(migrated.chats[0].id) == peer)
+assert(migrated.chats[0].messages.map { $0.localIndex! } == [2, 3])
+let reopened = try LocalDemoStore(directory: root)
+assert(reopened.chats == migrated.chats)
+let uuids = (0..<1000).map { _ in UUID() }
+assert(Set(uuids.map(LocalDemoStore.peerValue)).count == uuids.count)
+''')
+
+    def test_duplicate_indices_rejected_without_overwriting(self):
+        self.run_swift(r'''
+let fm = FileManager.default
+let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? fm.removeItem(at: root) }
+let store = try LocalDemoStore(directory: root)
+var chat = LocalDemoChat(); chat.messages = [LocalDemoMessage(), LocalDemoMessage()]
+try store.update { $0 = [chat] }
+let original = store.chats
+let metadata = root.appendingPathComponent("chats.json")
+let bytes = try Data(contentsOf: metadata)
+for invalid in [Int32(0), -1, 2] {
+    do { try store.update { $0[0].messages[0].localIndex = invalid }; fatalError("accepted invalid index") } catch {}
+    assert(store.chats == original)
+    let unchanged = try Data(contentsOf: metadata)
+    assert(unchanged == bytes)
+}
+do { try store.update { $0.append($0[0]) }; fatalError("accepted duplicate chat") } catch {}
+do { try store.update { $0[0].messages.append($0[0].messages[0]) }; fatalError("accepted duplicate UUID") } catch {}
+var json = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+var chats = json["chats"] as! [[String: Any]]
+var messages = chats[0]["messages"] as! [[String: Any]]
+messages[1]["localIndex"] = messages[0]["localIndex"]
+chats[0]["messages"] = messages; json["chats"] = chats
+let corrupt = try JSONSerialization.data(withJSONObject: json)
+try corrupt.write(to: metadata)
+do { _ = try LocalDemoStore(directory: root); fatalError("accepted duplicate saved index") } catch {}
+let preserved = try Data(contentsOf: metadata)
+assert(preserved == corrupt)
+''')
+
+    def test_new_fields_reserved_media_and_notifications(self):
+        self.run_swift(r'''
+let fm = FileManager.default
+let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? fm.removeItem(at: root) }
+let store = try LocalDemoStore.shared(directory: root)
+let same = try LocalDemoStore.shared(directory: root)
+assert(store === same)
+let source = root.appendingPathComponent("source")
+try Data([7, 8, 9]).write(to: source)
+let token = try store.importFile(source, ext: "bin", reserve: true)
+let tokenURL = try store.file(token)
+var observed = 0
+let observer = NotificationCenter.default.addObserver(forName: LocalDemoStore.changed, object: store, queue: nil) { _ in observed += 1 }
+defer { NotificationCenter.default.removeObserver(observer) }
+try store.update { $0 = [] }
+assert(observed == 1 && fm.fileExists(atPath: tokenURL.path))
+var chat = LocalDemoChat(); chat.online = true; chat.premium = true; chat.emojiStatusId = 987654321; chat.profileColor = 2
+chat.lastSeen = Date(timeIntervalSince1970: 1234567890)
+chat.wallpaperData = Data([4, 5])
+var message = LocalDemoMessage(); message.pinned = true; message.version = 2
+message.mediaData = [Data([1])]; message.inlineMediaData = [Data([2])]; message.entityData = Data([3]); message.attachments = [token]
+chat.messages = [message]
+try store.update { $0 = [chat] }
+store.releaseFiles([token])
+let reopened = try LocalDemoStore(directory: root)
+assert(reopened.chats == store.chats && observed == 2)
+assert(fm.fileExists(atPath: tokenURL.path))
+try store.update { $0.removeAll() }
+assert(observed == 3 && !fm.fileExists(atPath: tokenURL.path))
+let abandoned = try store.importFile(source, ext: "bin", reserve: true)
+let abandonedURL = try store.file(abandoned)
+store.releaseFiles([abandoned])
+assert(!fm.fileExists(atPath: abandonedURL.path))
+''')
+
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("xcrun"), "iPhoneOS SDK requires macOS")
 class LocalDemoEditorTypes(unittest.TestCase):
     def test_iphoneos_editor_types_and_availability(self):
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
         result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk,
-                                 str(SOURCES / "LocalDemoStore.swift"), str(SOURCES / "LocalDemoForm.swift")], capture_output=True, text=True, timeout=120)
+                                 str(ROOT / "submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift"), str(ROOT / "submodules/TelegramUI/Sources/LocalChatAssetPicker.swift")], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

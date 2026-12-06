@@ -233,6 +233,20 @@ public class ComposeControllerImpl: ViewController, ComposeController {
             })
         }
         
+        self.contactsNode.openCreateLocalChat = { [weak self] in
+            guard let self else { return }
+            weak var createdScreen: ViewController?
+            let creator = localChatCreateController(context: self.context, completed: { [weak self] store, id in
+                guard let self else { return }
+                let controller = localChatController(context: self.context, store: store, id: id)
+                if let navigation = self.navigationController as? NavigationController {
+                    var controllers = navigation.viewControllers.filter { $0 !== self && $0 !== createdScreen }
+                    controllers.append(controller); navigation.setViewControllers(controllers, animated: true)
+                }
+            })
+            createdScreen = creator
+            (self.navigationController as? NavigationController)?.pushViewController(creator)
+        }
         self.contactsNode.openCreateNewChannel = { [weak self] in
             if let strongSelf = self {
                 let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }

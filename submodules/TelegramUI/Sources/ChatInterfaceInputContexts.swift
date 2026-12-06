@@ -58,6 +58,8 @@ func serviceTasksForChatPresentationIntefaceState(context: AccountContext, chatP
 func inputContextQueriesForChatPresentationIntefaceState(_ chatPresentationInterfaceState: ChatPresentationInterfaceState) -> [ChatPresentationInputQuery] {
     if case let .customChatContents(customChatContents) = chatPresentationInterfaceState.subject {
         switch customChatContents.kind {
+        case .localChat:
+            return []
         case .hashTagSearch:
             return []
         case .quickReplyMessageInput:
@@ -245,6 +247,8 @@ func inputTextPanelStateForChatPresentationInterfaceState(_ chatPresentationInte
                 
                 if case let .customChatContents(customChatContents) = chatPresentationInterfaceState.subject {
                     switch customChatContents.kind {
+                    case .localChat:
+                        break
                     case .hashTagSearch:
                         break
                     case .quickReplyMessageInput:

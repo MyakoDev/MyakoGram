@@ -469,6 +469,8 @@ func updatedChatEditInterfaceMessageState(context: AccountContext, state: ChatPr
     }
     updated = updated.updatedEditMessageState(ChatEditInterfaceMessageState(content: content, mediaReference: nil))
 
+    if case let .customChatContents(contents) = state.subject, case .localChat = contents.kind { return (updated, nil) }
+
     var previewState: (UrlPreviewState?, Disposable)?
     if let (updatedEditingUrlPreviewState, _) = urlPreviewStateForInputText(updated.interfaceState.editMessage?.inputState.inputText, context: context, currentQuery: nil, forPeerId: state.chatLocation.peerId) {
         previewState = (updatedEditingUrlPreviewState, EmptyDisposable)
@@ -481,6 +483,9 @@ func updatedChatEditInterfaceMessageState(context: AccountContext, state: ChatPr
 }
 
 func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState: ChatPresentationInterfaceState, context: AccountContext, messages: [Message], controllerInteraction: ChatControllerInteraction?, selectAll: Bool, interfaceInteraction: ChatPanelInterfaceInteraction?, readStats: MessageReadStats? = nil, messageNode: ChatMessageItemView? = nil) -> Signal<ContextController.Items, NoError> {
+    if case let .customChatContents(contents) = chatPresentationInterfaceState.subject, let local = contents as? LocalChatContents, let message = messages.first, let controllerInteraction, let interfaceInteraction {
+        return .single(localChatMessageMenu(contents: local, message: message, interaction: controllerInteraction, interface: interfaceInteraction))
+    }
     guard let interfaceInteraction = interfaceInteraction, let controllerInteraction = controllerInteraction else {
         return .single(ContextController.Items(content: .list([])))
     }
@@ -2206,6 +2211,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
 
         if let message = messages.first, case let .customChatContents(customChatContents) = chatPresentationInterfaceState.subject {
             switch customChatContents.kind {
+            case .localChat:
+                break
             case .hashTagSearch:
                 break
             case .quickReplyMessageInput:

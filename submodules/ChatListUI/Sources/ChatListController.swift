@@ -1405,6 +1405,12 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
 
         self.chatListDisplayNode.mainContainerNode.peerSelected = { [weak self] peer, threadId, animated, activateInput, promoInfo in
+            if peer.id.namespace == Namespaces.Peer.Empty {
+                if let self, let screen = self.context.sharedContext.makeLocalChatController(context: self.context, peerId: peer.id) {
+                    (self.navigationController as? NavigationController)?.pushViewController(screen)
+                }
+                return
+            }
             Task { @MainActor [weak self] in
                 guard let self else {
                     return
@@ -1899,6 +1905,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
 
         self.chatListDisplayNode.mainContainerNode.activateChatPreview = { [weak self] item, threadId, node, gesture, location in
+            if case let .peer(data) = item.content, data.peer.peerId.namespace == Namespaces.Peer.Empty { gesture?.cancel(); return }
             guard let strongSelf = self else {
                 gesture?.cancel()
                 return
@@ -2033,6 +2040,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
 
         self.chatListDisplayNode.peerContextAction = { [weak self] peer, source, node, gesture, location in
+            if peer.id.namespace == Namespaces.Peer.Empty { gesture?.cancel(); return }
             guard let strongSelf = self else {
                 gesture?.cancel()
                 return

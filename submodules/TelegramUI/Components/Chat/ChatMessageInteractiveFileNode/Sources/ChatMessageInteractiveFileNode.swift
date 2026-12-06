@@ -353,6 +353,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         guard let arguments = self.arguments, let context = self.context, let message = self.message else {
             return
         }
+        guard message.id.peerId.namespace != Namespaces.Peer.Empty else { return }
         guard WhiteGramOtherSettings.current.voiceTranscription else {
             return
         }
@@ -803,6 +804,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 } else if !whiteGramVoiceTranscription {
                     displayTranscribe = false
                 }
+                if arguments.message.id.peerId.namespace == Namespaces.Peer.Empty { displayTranscribe = false }
                 
                 let transcribedText = forcedAudioTranscriptionText ?? transcribedText(message: arguments.message)
                 

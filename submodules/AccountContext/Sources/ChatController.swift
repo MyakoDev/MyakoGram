@@ -1204,6 +1204,7 @@ public enum ChatQuickReplyShortcutType {
 }
 
 public enum ChatCustomContentsKind: Equatable {
+    case localChat
     case quickReplyMessageInput(shortcut: String, shortcutType: ChatQuickReplyShortcutType)
     case businessLinkSetup(link: TelegramBusinessChatLinks.Link)
     case hashTagSearch(publicPosts: Bool)
@@ -1225,6 +1226,14 @@ public protocol ChatCustomContentsProtocol: AnyObject {
     
     func hashtagSearchUpdate(query: String)
     var hashtagSearchResultsUpdate: ((SearchMessagesResult, SearchMessagesState)) -> Void { get set }
+}
+
+public protocol ChatLocalContentsProtocol: ChatCustomContentsProtocol {
+    var sendingOutgoing: Bool { get set }
+    var localPeer: TelegramUser { get }
+    var localStatusText: String { get }
+    var profileUpdates: Signal<Void, NoError> { get }
+    func openLocalProfile()
 }
 
 public enum ChatHistoryListDisplayHeaders {

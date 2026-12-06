@@ -242,6 +242,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public let textInputBackgroundNode: ASImageNode
     public var textInputBackgroundTapRecognizer: TouchDownGestureRecognizer?
     public let mediaActionButtons: ChatTextInputActionButtonsNode
+    private var localIncomingButton: HighlightableButtonNode?
     public let sendActionButtons: ChatTextInputActionButtonsNode
     private let slowModeButton: BoostSlowModeButton
     public var mediaRecordingAccessibilityArea: AccessibilityAreaNode?
@@ -1106,7 +1107,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         if let presentationInterfaceState = self.presentationInterfaceState {
             refreshChatTextInputTypingAttributes(textInputNode.textView, theme: presentationInterfaceState.theme, baseFontSize: baseFontSize)
-            textInputNode.textContainerInset = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: accessoryButtonsWidth, actionControlsWidth: self.sendActionButtons.frame.width)
+            textInputNode.textContainerInset = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: accessoryButtonsWidth, actionControlsWidth: self.sendActionButtons.frame.width + (self.localIncomingButton != nil ? 40.0 : 0.0))
         }
         
         if let textInputNodeLayout = self.textInputNodeLayout {
@@ -1559,6 +1560,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var displayMediaButton = true
         if case let .customChatContents(customChatContents) = interfaceState.subject {
             switch customChatContents.kind {
+            case .localChat:
+                break
             case .hashTagSearch:
                 break
             case .quickReplyMessageInput:
@@ -1965,6 +1968,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 }
                 if case let .customChatContents(customChatContents) = interfaceState.subject {
                     switch customChatContents.kind {
+                    case .localChat:
+                        break
                     case .hashTagSearch:
                         placeholder = ""
                     case let .quickReplyMessageInput(_, shortcutType):
@@ -1992,7 +1997,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 
                 updatedPlaceholder = placeholder
                 
-                self.sendActionButtons.sendButtonLongPressEnabled = !isScheduledMessages
+                self.sendActionButtons.sendButtonLongPressEnabled = !isScheduledMessages && !{ if case let .customChatContents(contents) = interfaceState.subject, case .localChat = contents.kind { return true }; return false }()
             }
             
             if let customPlaceholder = self.customPlaceholder {
@@ -2003,6 +2008,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             if let interfaceState = self.presentationInterfaceState {
                 if case let .customChatContents(customChatContents) = interfaceState.subject {
                     switch customChatContents.kind {
+                    case .localChat:
+                        break
                     case .hashTagSearch:
                         break
                     case .quickReplyMessageInput:
@@ -2318,6 +2325,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                     showTitle = true
                 } else if case let .customChatContents(customChatContents) = interfaceState.subject {
                     switch customChatContents.kind {
+                    case .localChat:
+                        break
                     default:
                         break
                     }
@@ -2326,6 +2335,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             sendActionButtonsSize = self.sendActionButtons.updateLayout(size: CGSize(width: 40.0, height: minimalHeight), isMediaInputExpanded: isMediaInputExpanded, showTitle: showTitle, currentMessageEffectId: presentationInterfaceState.interfaceState.sendMessageEffect, transition: transition, interfaceState: presentationInterfaceState)
             mediaActionButtonsSize = self.mediaActionButtons.updateLayout(size: CGSize(width: 40.0, height: minimalHeight), isMediaInputExpanded: isMediaInputExpanded, showTitle: false, currentMessageEffectId: presentationInterfaceState.interfaceState.sendMessageEffect, transition: transition, interfaceState: presentationInterfaceState)
         }
+        var localContents: ChatLocalContentsProtocol?
+        if case let .customChatContents(contents) = interfaceState.subject { localContents = contents as? ChatLocalContentsProtocol }
+        let localIncomingWidth: CGFloat = localContents != nil && interfaceState.interfaceState.editMessage == nil && (inputHasText || hasMediaDraft || hasForward || isEditingMedia) ? 40.0 : 0.0
+        sendActionButtonsSize.width += localIncomingWidth
         let voiceMessageButtonEnabled = WhiteGramChatSettings.current.voiceMessageButton
         
         var starReactionButtonSize: CGSize?
@@ -3270,6 +3283,23 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             sendActionButtonsFrame.origin.x += (sendActionButtonsSize.width - 3.0 * 2.0) * 0.5 - 3.0
         }
         
+        if localIncomingWidth > 0.0 {
+            let button: HighlightableButtonNode
+            if let current = self.localIncomingButton { button = current }
+            else {
+                button = HighlightableButtonNode(); self.localIncomingButton = button
+                button.addTarget(self, action: #selector(self.localIncomingButtonPressed), forControlEvents: .touchUpInside)
+                self.glassBackgroundContainer.contentView.addSubview(button.view)
+            }
+            button.setImage(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), for: [])
+            button.transform = CATransform3DMakeRotation(.pi, 0.0, 0.0, 1.0)
+            button.accessibilityLabel = interfaceState.strings.baseLanguageCode.hasPrefix("ru") ? "Создать входящее сообщение" : "Create Incoming Message"
+            transition.updateFrame(node: button, frame: CGRect(x: sendActionButtonsFrame.minX, y: sendActionButtonsFrame.minY, width: 40.0, height: sendActionButtonsFrame.height))
+            transition.updateAlpha(node: button, alpha: sendActionsScale > 0.5 ? 1.0 : 0.0)
+            button.isUserInteractionEnabled = sendActionsScale > 0.5
+            sendActionButtonsFrame.origin.x += localIncomingWidth
+            sendActionButtonsFrame.size.width -= localIncomingWidth
+        } else if let button = self.localIncomingButton { button.view.removeFromSuperview(); self.localIncomingButton = nil }
         transition.updateTransformScale(node: self.sendActionButtons, scale: CGPoint(x: sendActionsScale, y: sendActionsScale))
         transition.updatePosition(node: self.sendActionButtons, position: sendActionButtonsFrame.center)
         
@@ -4520,6 +4550,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             
             if case let .customChatContents(customChatContents) = presentationInterfaceState.subject {
                 switch customChatContents.kind {
+                case .localChat:
+                    break
                 case .hashTagSearch:
                     break
                 case .quickReplyMessageInput:
@@ -4626,6 +4658,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
             if case let .customChatContents(customChatContents) = interfaceState.subject {
                 switch customChatContents.kind {
+                case .localChat:
+                    break
                 case .hashTagSearch:
                     break
                 case .quickReplyMessageInput:
@@ -4683,7 +4717,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
             
             let baseWidth = width - leftInset - self.leftMenuInset - rightInset - self.rightSlowModeInset + self.currentTextInputBackgroundWidthOffset - additionalSideInsets.right
-            let (_, textFieldHeight, _) = self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: self.sendActionButtons.bounds.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
+            let (_, textFieldHeight, _) = self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: self.sendActionButtons.bounds.width + (self.localIncomingButton != nil ? 40.0 : 0.0), maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
             let panelHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics, bottomInset: bottomInset)
             if !self.bounds.size.height.isEqual(to: panelHeight) {
                 self.updateHeight(animated)
@@ -4744,6 +4778,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             var sendButtonHasApplyIcon = interfaceState.interfaceState.editMessage != nil
             if case let .customChatContents(customChatContents) = interfaceState.subject {
                 switch customChatContents.kind {
+                case .localChat:
+                    break
                 case .hashTagSearch:
                     break
                 case .quickReplyMessageInput:
@@ -5360,6 +5396,17 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     @objc func sendButtonPressed() {
+        if let state = self.presentationInterfaceState, case let .customChatContents(contents) = state.subject, let local = contents as? ChatLocalContentsProtocol { local.sendingOutgoing = true }
+        self.performLocalOrNativeSend()
+    }
+
+    @objc private func localIncomingButtonPressed() {
+        guard let state = self.presentationInterfaceState, case let .customChatContents(contents) = state.subject, let local = contents as? ChatLocalContentsProtocol else { return }
+        local.sendingOutgoing = false
+        self.performLocalOrNativeSend()
+    }
+
+    private func performLocalOrNativeSend() {
         if let textInputNode = self.textInputNode, let presentationInterfaceState = self.presentationInterfaceState, let editMessage = presentationInterfaceState.interfaceState.editMessage, let inputTextMaxLength = editMessage.inputTextMaxLength {
             let textCount = Int32(textInputNode.textView.text.count)
             let remainingCount = inputTextMaxLength - textCount

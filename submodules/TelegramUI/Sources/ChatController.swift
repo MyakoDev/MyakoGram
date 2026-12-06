@@ -696,6 +696,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         if case let .customChatContents(customChatContents) = subject {
             switch customChatContents.kind {
+            case .localChat:
+                break
             case .quickReplyMessageInput:
                 break
             case let .businessLinkSetup(link):
@@ -783,6 +785,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                         
             if case let .customChatContents(customChatContents) = strongSelf.presentationInterfaceState.subject {
                 switch customChatContents.kind {
+                case .localChat:
+                    break
                 case .hashTagSearch:
                     return true
                 case let .quickReplyMessageInput(_, shortcutType):
@@ -1639,6 +1643,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             
             return context.sharedContext.openChatMessage(openChatMessageParams)
         }, openPeer: { [weak self] peer, navigation, fromMessage, source in
+            if let local = self?.localChatContents { local.openLocalProfile(); return }
             var expandAvatar = false
             if case let .groupParticipant(storyStats, avatarHeaderNode) = source {
                 if let storyStats, storyStats.totalCount != 0, let avatarHeaderNode = avatarHeaderNode as? ChatMessageAvatarHeaderNodeImpl {
@@ -1654,6 +1659,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
             self?.openPeer(peer: peer, navigation: navigation, fromMessage: fromMessage, fromReactionMessageId: fromReactionMessageId, expandAvatar: expandAvatar)
         }, openPeerMention: { [weak self] name, progress in
+            if let local = self?.localChatContents { if local.chat?.username == name { local.openLocalProfile() }; return }
             self?.openPeerMention(name, progress: progress)
         }, openMessageContextMenu: { [weak self] message, selectAll, node, frame, anyRecognizer, location in
             guard let self, self.isNodeLoaded else {
@@ -1664,9 +1670,18 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let self else {
                 return
             }
+            if let local = self.localChatContents {
+                gesture?.cancel()
+                self.present(localChatReactionSheet(contents: local, messageId: message.id), in: .window(.root))
+                return
+            }
             
             self.openMessageReactionContextMenu(message: message, sourceView: sourceView, gesture: gesture, value: value)
         }, updateMessageReaction: { [weak self] initialMessage, reaction, force, sourceView in
+            if let local = self?.localChatContents {
+                local.updateMessage(initialMessage.id) { $0.reaction = $0.reaction.isEmpty ? "❤️" : "" }
+                return
+            }
             guard let strongSelf = self else {
                 return
             }
@@ -4016,8 +4031,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             
             switch action {
             case .copy:
+                if self.localChatContents != nil {
+                    UIPasteboard.general.setItems([["public.utf8-plain-text": text.string]], options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(900)])
+                    return
+                }
                 storeAttributedTextInPasteboard(text)
             case .share:
+                if self.localChatContents != nil { return }
                 let f = { [weak self] in
                     guard let self else {
                         return
@@ -4050,6 +4070,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     self.currentSpeechHolder = speechHolder
                 }
             case .translate:
+                if self.localChatContents != nil { return }
                 self.chatDisplayNode.dismissInput()
                 let f: () -> Void = { [weak self] in
                     Task { @MainActor in
@@ -6517,7 +6538,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         })
         
         self.networkStateDisposable = (context.account.networkState |> deliverOnMainQueue).startStrict(next: { [weak self] state in
-            if let strongSelf = self, case .standard(.default) = strongSelf.presentationInterfaceState.mode {
+            if let strongSelf = self, strongSelf.localChatContents == nil, case .standard(.default) = strongSelf.presentationInterfaceState.mode {
                 strongSelf.chatTitleView?.updateNetworkState(networkState: state, transition: .spring(duration: 0.4))
             }
         })
@@ -8551,7 +8572,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     func sendMessages(_ messages: [EnqueueMessage], media: Bool = false, postpone: Bool = false, commit: Bool = false) {
         if case let .customChatContents(customChatContents) = self.subject {
-            customChatContents.enqueueMessages(messages: messages)
+            customChatContents.enqueueMessages(messages: self.localChatContents != nil ? self.transformEnqueueMessages(messages, silentPosting: false) : messages)
             return
         }
         

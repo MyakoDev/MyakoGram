@@ -864,6 +864,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                     } else if !whiteGramVoiceTranscription {
                         displayTranscribe = false
                     }
+                    if item.message.id.peerId.namespace == Namespaces.Peer.Empty { displayTranscribe = false }
 
                     if displayTranscribe, let durationBlurColor = durationBlurColor {
                         var added = false

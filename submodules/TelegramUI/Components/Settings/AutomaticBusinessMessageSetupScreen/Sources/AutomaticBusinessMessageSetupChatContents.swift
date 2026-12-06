@@ -240,6 +240,8 @@ final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtoco
     
     func quickReplyUpdateShortcut(value: String) {
         switch self.kind {
+        case .localChat:
+            break
         case let .quickReplyMessageInput(_, shortcutType):
             self.kind = .quickReplyMessageInput(shortcut: value, shortcutType: shortcutType)
             self.impl.with { impl in

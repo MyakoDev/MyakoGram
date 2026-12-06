@@ -168,7 +168,7 @@ extension ChatControllerImpl {
                     allowLiveUpload = peerId.namespace != Namespaces.Peer.SecretChat
                     viewOnceAvailable = !isScheduledMessages && peerId.namespace == Namespaces.Peer.CloudUser && peerId != self.context.account.peerId && !isBot && self.presentationInterfaceState.sendPaidMessageStars == nil
                 } else if case .customChatContents = self.chatLocation {
-                    allowLiveUpload = true
+                    allowLiveUpload = self.localChatContents == nil
                 }
                 
                 if let user = self.presentationInterfaceState.renderedPeer?.peer as? TelegramUser, user.botInfo != nil {
@@ -757,6 +757,11 @@ extension ChatControllerImpl {
                 transformedMessages = self.transformEnqueueMessages(messages)
             }
             
+            if let local = self.localChatContents {
+                local.enqueueMessages(messages: transformedMessages)
+                self.chatDisplayNode.historyNode.scrollToEndOfHistory()
+                return
+            }
             guard let peerId = self.chatLocation.peerId else {
                 return
             }
