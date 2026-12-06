@@ -13,6 +13,31 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @unittest.skipUnless(SWIFT, "Swift toolchain unavailable")
 class ProxyBootstrapTests(unittest.TestCase):
+    def test_local_launch_setting_migration_and_roundtrip(self):
+        source = (ROOT / "submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift").read_text(encoding="utf-8").replace("import Postbox", "")
+        keys = (ROOT / "submodules/TelegramCore/Sources/TelegramEngine/Utils/StringCodingKey.swift").read_text(encoding="utf-8")
+        checks = r'''
+let defaults = ProxySettings.defaultSettings
+assert(!defaults.localWebSocketEnabled && !defaults.localWebSocketAutoConnectOnLaunch && !defaults.localWebSocketFallback)
+let legacy = Data(#"{"enabled":1,"servers":[],"localWebSocketEnabled":true}"#.utf8)
+var migrated = try JSONDecoder().decode(ProxySettings.self, from: legacy)
+assert(migrated.localWebSocketEnabled && migrated.localWebSocketAutoConnectOnLaunch)
+assert(!migrated.autoConnectOnLaunch) // the existing external setting is independent
+migrated.localWebSocketAutoConnectOnLaunch = false
+migrated.autoConnectOnLaunch = true
+let bytes = try JSONEncoder().encode(migrated)
+let reopened = try JSONDecoder().decode(ProxySettings.self, from: bytes)
+assert(reopened == migrated && !reopened.localWebSocketAutoConnectOnLaunch && reopened.autoConnectOnLaunch)
+let oldDisabled = Data(#"{"servers":[]}"#.utf8)
+let disabled = try JSONDecoder().decode(ProxySettings.self, from: oldDisabled)
+assert(!disabled.localWebSocketEnabled && !disabled.localWebSocketAutoConnectOnLaunch)
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "settings.swift"
+            path.write_text(source + keys + checks, encoding="utf-8")
+            result = subprocess.run([SWIFT, str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_ip_parsing_manual_preservation_and_fresh_probe_candidates(self):
         source = (ROOT / "submodules/TelegramCore/Sources/Network/AutomaticProxyBootstrap.swift").read_text(encoding="utf-8")
         helpers = source[source.index("private func automaticProxyHostIsIPAddress"):source.index("private func automaticProxyFetchSource")]
@@ -35,6 +60,7 @@ struct ProxySettings {
     var enabled = true
     var localWebSocketEnabled = false
     var localWebSocketFallback = true
+    var localWebSocketAutoConnectOnLaunch = false
     var localWebSocketAutomatic = true
     var localWebSocketServer: ProxyServerSettings? = nil
     var localWebSocketPreviousServer: ProxyServerSettings? = nil
@@ -111,6 +137,13 @@ var direct = ProxySettings()
 direct.localWebSocketPreviousServer = manual[0] // stale older selection
 let started = localProxySettingsUpdated(direct, id: 0, enabled: true)
 assert(started.localWebSocketPreviousServer == nil && started.activeServer == nil)
+assert(!started.localWebSocketAutomatic) // explicit selection pins the local mode
+assert(!started.localWebSocketFallback) // fallback requires a separate opt-in
+let onLaunch = localProxySettingsUpdated(started, id: 7, enabled: true)
+assert(onLaunch.localWebSocketAutoConnectOnLaunch)
+assert(!localProxySettingsUpdated(onLaunch, id: 7, enabled: false).localWebSocketAutoConnectOnLaunch)
+let noFallback = localProxySettingsUpdated(routing, id: 2, enabled: false)
+assert(!noFallback.localWebSocketFallback && noFallback.activeServer == local)
 // A local TCP socket must not masquerade as an external Telegram connection.
 let localOnline = ConnectionStatus.online(proxyAddress: "127.0.0.1")
 assert(localProxyConnectionText(localOnline, localSelected: true, webSocketConnected: false, ru: true) == "Telegram: нет соединения через встроенный прокси")

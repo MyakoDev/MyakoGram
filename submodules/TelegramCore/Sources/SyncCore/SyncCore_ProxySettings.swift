@@ -79,8 +79,9 @@ public struct ProxySettings: Codable, Equatable {
     public var autoConnectOnLaunch: Bool
     public var automaticServers: [ProxyServerSettings]
     public var localWebSocketEnabled = false
+    public var localWebSocketAutoConnectOnLaunch = false
     public var localWebSocketAutomatic = true
-    public var localWebSocketFallback = true
+    public var localWebSocketFallback = false
     public var localWebSocketServer: ProxyServerSettings?
     public var localWebSocketPreviousServer: ProxyServerSettings?
     
@@ -107,8 +108,9 @@ public struct ProxySettings: Codable, Equatable {
         self.autoConnectOnLaunch = ((try? container.decode(Int32.self, forKey: "autoConnectOnLaunch")) ?? 0) != 0
         self.automaticServers = (try? container.decode([ProxyServerSettings].self, forKey: "automaticServers")) ?? []
         self.localWebSocketEnabled = (try? container.decode(Bool.self, forKey: "localWebSocketEnabled")) ?? false
+        self.localWebSocketAutoConnectOnLaunch = (try? container.decode(Bool.self, forKey: "localWebSocketAutoConnectOnLaunch")) ?? self.localWebSocketEnabled
         self.localWebSocketAutomatic = (try? container.decode(Bool.self, forKey: "localWebSocketAutomatic")) ?? true
-        self.localWebSocketFallback = (try? container.decode(Bool.self, forKey: "localWebSocketFallback")) ?? true
+        self.localWebSocketFallback = (try? container.decode(Bool.self, forKey: "localWebSocketFallback")) ?? false
         self.localWebSocketServer = try container.decodeIfPresent(ProxyServerSettings.self, forKey: "localWebSocketServer")
         self.localWebSocketPreviousServer = try container.decodeIfPresent(ProxyServerSettings.self, forKey: "localWebSocketPreviousServer")
     }
@@ -123,6 +125,7 @@ public struct ProxySettings: Codable, Equatable {
         try container.encode((self.autoConnectOnLaunch ? 1 : 0) as Int32, forKey: "autoConnectOnLaunch")
         try container.encode(self.automaticServers, forKey: "automaticServers")
         try container.encode(self.localWebSocketEnabled, forKey: "localWebSocketEnabled")
+        try container.encode(self.localWebSocketAutoConnectOnLaunch, forKey: "localWebSocketAutoConnectOnLaunch")
         try container.encode(self.localWebSocketAutomatic, forKey: "localWebSocketAutomatic")
         try container.encode(self.localWebSocketFallback, forKey: "localWebSocketFallback")
         try container.encodeIfPresent(self.localWebSocketServer, forKey: "localWebSocketServer")

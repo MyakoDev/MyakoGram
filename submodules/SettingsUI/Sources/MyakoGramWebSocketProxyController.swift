@@ -49,6 +49,8 @@ private func localProxySettingsUpdated(_ previous: ProxySettings, id: Int32, ena
     case 0:
         value.localWebSocketEnabled = enabled
         if enabled {
+            value.localWebSocketAutomatic = false
+            value.localWebSocketFallback = false
             value.enabled = true
             value.autoConnectOnLaunch = true
             if value.localWebSocketServer == nil || value.activeServer != value.localWebSocketServer { value.localWebSocketPreviousServer = value.activeServer }
@@ -69,6 +71,8 @@ private func localProxySettingsUpdated(_ previous: ProxySettings, id: Int32, ena
     case 1:
         value.localWebSocketAutomatic = enabled
         if !enabled && value.localWebSocketEnabled { value.activeServer = value.localWebSocketServer }
+    case 7:
+        value.localWebSocketAutoConnectOnLaunch = enabled
     case 2:
         value.localWebSocketFallback = enabled
         if !enabled && value.localWebSocketEnabled { value.activeServer = value.localWebSocketServer }
@@ -115,6 +119,7 @@ public func myakoGramWebSocketProxyController(context: AccountContext) -> ViewCo
         }).start()
     }, license: { push?(localProxyLicenseController(context: context)) }, action: { id in
         if id == 6 { push?(localProxyDiagnosticsController(context: context)) }
+        if id == 9 { myakoGramLocalProxyRestart() }
     })
     let signal = combineLatest(context.sharedContext.presentationData, settings, myakoGramLocalProxyStatus(), context.account.network.connectionStatus)
     |> deliverOnMainQueue
@@ -136,10 +141,13 @@ public func myakoGramWebSocketProxyController(context: AccountContext) -> ViewCo
         let webSocketConnected = status.phase == "connected" && settings.effectiveActiveServer == status.server
         let latency = status.handshakeMilliseconds.map { " · TLS/WSS: \($0) ms" } ?? ""
         let connectionText = localProxyConnectionText(connection, localSelected: localSelected, webSocketConnected: webSocketConnected, ru: ru)
-        let route: String
+        var route: String
         if settings.effectiveActiveServer != nil {
             route = localSelected ? (ru ? "Маршрут: встроенный прокси" : "Route: built-in proxy") : (ru ? "Маршрут: другой прокси" : "Route: another proxy")
         } else { route = ru ? "Маршрут: прямое соединение" : "Route: direct connection" }
+        if localSelected {
+            route += "\n" + (status.routes.isEmpty ? (ru ? "Нет открытых внешних каналов" : "No open external channels") : status.routes.joined(separator: "\n"))
+        }
         let sent = ByteCountFormatter.string(fromByteCount: status.sentBytes, countStyle: .binary)
         let received = ByteCountFormatter.string(fromByteCount: status.receivedBytes, countStyle: .binary)
         let traffic = (ru ? "Данные: " : "Data: ") + "↑ \(sent) · ↓ \(received)"
@@ -162,14 +170,17 @@ public func myakoGramWebSocketProxyController(context: AccountContext) -> ViewCo
         }
         let diagnostics = "\n" + traffic + (failure.isEmpty ? "" : "\n" + (ru ? "Последний сбой: " : "Last failure: ") + failure)
         var entries: [LocalProxyEntry] = [
-            .toggle(0, ru ? "Встроенный WebSocket-прокси" : "Built-in WebSocket Proxy", settings.localWebSocketEnabled && settings.enabled),
+            .toggle(0, ru ? "Подключить локальный прокси" : "Connect Local Proxy", settings.localWebSocketEnabled && settings.enabled),
             .toggle(1, ru ? "Подключать при необходимости" : "Connect When Needed", settings.localWebSocketAutomatic),
             .toggle(2, ru ? "Резервные MTProto-прокси" : "MTProto Proxy Fallback", settings.localWebSocketFallback),
             .info(3, phase + latency + "\n" + connectionText + "\n" + route + diagnostics),
             .info(4, ru ? "Работает внутри MyakoGram через 127.0.0.1 и защищённый WebSocket Telegram. Сертификаты проверяет iOS. Задержка TLS/WSS — время установления соединения, не ping Telegram. Если автоматический режим выключен, встроенный прокси выбирается сразу. Счётчики включают служебные проверки; последний сбой может относиться к уже закрытому соединению. Они сбрасываются при перезапуске прокси.\n\niOS приостанавливает прокси в фоне; он перезапускается при возвращении. Постоянные фоновые push эта функция не добавляет. Прокси переносит соединение Telegram, но не медиатрафик звонков. Если сеть блокирует доступ к WebSocket Telegram, потребуется доступный внешний прокси или VPN." : "Runs inside MyakoGram through 127.0.0.1 and Telegram's secure WebSocket. iOS validates certificates. TLS/WSS latency measures connection setup, not Telegram ping. Turning automatic mode off selects the built-in proxy immediately. Counters include connectivity probes; the last failure may refer to a closed connection. They reset when the proxy restarts.\n\niOS suspends the proxy in the background; it restarts on return. This does not enable background push or proxy call media. A network blocking Telegram WebSocket access requires a reachable external proxy or VPN.")
         ]
+        entries.append(.toggle(7, ru ? "Автоподключение при входе" : "Auto-connect on Launch", settings.localWebSocketAutoConnectOnLaunch))
+        entries.append(.action(9, ru ? "Перезапустить локальный прокси" : "Restart Local Proxy"))
         entries.append(.license(ru ? "Лицензия MIT и авторы" : "MIT License and Credits"))
         entries.append(.action(6, ru ? "Диагностика подключения" : "Connection Diagnostics"))
+        entries.sort()
         return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(ru ? "Встроенный прокси" : "Built-in Proxy"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks), arguments))
     }
     let controller = ItemListController(context: context, state: signal)

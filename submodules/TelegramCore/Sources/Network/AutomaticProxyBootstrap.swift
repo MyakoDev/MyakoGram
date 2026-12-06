@@ -269,6 +269,22 @@ private final class AutomaticProxyBootstrapContext {
             guard let strongSelf = self else {
                 return
             }
+            if myakoGramConsumeLocalProxyLaunchPolicy(), settings.localWebSocketEnabled && !settings.localWebSocketAutoConnectOnLaunch {
+                let _ = updateProxySettingsInteractively(accountManager: strongSelf.accountManager, { current in
+                    guard current.localWebSocketEnabled && !current.localWebSocketAutoConnectOnLaunch else { return current }
+                    var current = current
+                    if let local = current.localWebSocketServer {
+                        current.servers.removeAll { $0 == local }
+                        if current.activeServer == local { current.activeServer = current.localWebSocketPreviousServer.flatMap { current.servers.contains($0) ? $0 : nil } }
+                    }
+                    current.localWebSocketEnabled = false
+                    current.localWebSocketServer = nil
+                    current.localWebSocketPreviousServer = nil
+                    if current.activeServer == nil { current.enabled = false }
+                    return current
+                }).start()
+                return
+            }
             strongSelf.currentSettings = settings
             let publicListsEnabled = !settings.localWebSocketEnabled || settings.localWebSocketFallback
             if strongSelf.publicListsEnabled != publicListsEnabled {

@@ -10,6 +10,7 @@ public struct MyakoGramLocalProxyStatus: Equatable {
     public var sentBytes: Int64
     public var receivedBytes: Int64
     public var server: ProxyServerSettings?
+    public var routes: [String] = []
 }
 
 private final class MyakoGramLocalProxyRuntime {
@@ -24,7 +25,7 @@ private final class MyakoGramLocalProxyRuntime {
             Queue.mainQueue().async {
                 guard let self else { return }
                 let server = endpoint.map { ProxyServerSettings(host: "127.0.0.1", port: $0.port, connection: .mtp(secret: $0.secret)) }
-                self.status.set(MyakoGramLocalProxyStatus(phase: value.phase.rawValue, handshakeMilliseconds: value.handshakeMilliseconds, lastFailure: value.lastFailure?.rawValue, sentBytes: value.sentBytes, receivedBytes: value.receivedBytes, server: server))
+                self.status.set(MyakoGramLocalProxyStatus(phase: value.phase.rawValue, handshakeMilliseconds: value.handshakeMilliseconds, lastFailure: value.lastFailure?.rawValue, sentBytes: value.sentBytes, receivedBytes: value.receivedBytes, server: server, routes: value.routes))
                 if value.phase == .failed, self.enabled, self.foreground, self.retry == nil {
                     self.retry = SwiftSignalKit.Timer(timeout: 15, repeat: false, completion: { [weak self] in
                         guard let self else { return }
@@ -46,6 +47,14 @@ private final class MyakoGramLocalProxyRuntime {
             self.foreground = true
             if self.enabled { LocalWebSocketProxy.shared.start() }
         })
+    }
+    func restart() {
+        Queue.mainQueue().async {
+            guard self.enabled && self.foreground else { return }
+            self.retry?.invalidate(); self.retry = nil
+            LocalWebSocketProxy.shared.stop()
+            LocalWebSocketProxy.shared.start()
+        }
     }
     func setEnabled(_ enabled: Bool) {
         Queue.mainQueue().async {
@@ -69,4 +78,13 @@ public var myakoGramLocalProxyLicense: String { return localWebSocketProxyLicens
 
 func myakoGramLocalProxySetEnabled(_ enabled: Bool) {
     MyakoGramLocalProxyRuntime.shared.setEnabled(enabled)
+}
+
+public func myakoGramLocalProxyRestart() {
+    MyakoGramLocalProxyRuntime.shared.restart()
+}
+
+private let localProxyLaunchPolicyApplied = Atomic<Bool>(value: false)
+func myakoGramConsumeLocalProxyLaunchPolicy() -> Bool {
+    return !localProxyLaunchPolicyApplied.swap(true)
 }

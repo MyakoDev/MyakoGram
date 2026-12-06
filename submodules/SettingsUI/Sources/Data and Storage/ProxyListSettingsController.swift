@@ -14,6 +14,7 @@ import UrlEscaping
 import TelegramUIPreferences
 
 private final class ProxySettingsControllerArguments {
+    var openLocalProxy: () -> Void = {}
     let toggleEnabled: (Bool) -> Void
     let addNewServer: () -> Void
     let activateServer: (ProxyServerSettings) -> Void
@@ -41,6 +42,7 @@ private final class ProxySettingsControllerArguments {
 
 private enum ProxySettingsControllerSection: Int32 {
     case enabled
+    case localProxy
     case calls
     case best
     case servers
@@ -114,6 +116,7 @@ public enum ProxySettingsEntryTag: ItemListItemTag, Equatable {
 }
 
 private enum ProxySettingsControllerEntry: ItemListNodeEntry {
+    case localProxy(PresentationTheme, String)
     case enabled(PresentationTheme, String, Bool, Bool)
     case callsHeader(PresentationTheme, String)
     case forceTcp(PresentationTheme, String, Bool)
@@ -130,6 +133,7 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     
     var section: ItemListSectionId {
         switch self {
+            case .localProxy: return ProxySettingsControllerSection.localProxy.rawValue
             case .enabled:
                 return ProxySettingsControllerSection.enabled.rawValue
             case .callsHeader, .forceTcp, .forceTcpInfo:
@@ -147,6 +151,7 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     
     var stableId: ProxySettingsControllerEntryId {
         switch self {
+            case .localProxy: return .index(11)
             case .enabled:
                 return .index(0)
             case .callsHeader:
@@ -178,6 +183,9 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     
     static func ==(lhs: ProxySettingsControllerEntry, rhs: ProxySettingsControllerEntry) -> Bool {
         switch lhs {
+            case let .localProxy(theme, text):
+                if case let .localProxy(otherTheme, otherText) = rhs { return theme === otherTheme && text == otherText }
+                return false
             case let .enabled(lhsTheme, lhsText, lhsValue, lhsCreatesNew):
                 if case let .enabled(rhsTheme, rhsText, rhsValue, rhsCreatesNew) = rhs, lhsTheme === rhsTheme, lhsText == rhsText, lhsValue == rhsValue, lhsCreatesNew == rhsCreatesNew {
                     return true
@@ -260,7 +268,10 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     }
     
     static func <(lhs: ProxySettingsControllerEntry, rhs: ProxySettingsControllerEntry) -> Bool {
+        if case .localProxy = lhs { return lhs.section < rhs.section }
+        if case .localProxy = rhs { return lhs.section < rhs.section }
         switch lhs {
+            case .localProxy: return false
             case .enabled:
                 switch rhs {
                     case .enabled:
@@ -355,6 +366,8 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! ProxySettingsControllerArguments
         switch self {
+            case let .localProxy(_, text):
+                return ItemListDisclosureItem(presentationData: presentationData, title: text, label: "", sectionId: self.section, style: .blocks, action: arguments.openLocalProxy)
             case let .enabled(_, text, value, createsNew):
                 return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: text, value: value, enableInteractiveChanges: !createsNew, enabled: true, sectionId: self.section, style: .blocks, updated: { value in
                     if createsNew {
@@ -452,11 +465,12 @@ private func proxySettingsBestServer(proxySettings: ProxySettings, statuses: [Pr
     return bestServer
 }
 
-private func proxySettingsControllerEntries(theme: PresentationTheme, strings: PresentationStrings, state: ProxySettingsControllerState, proxySettings: ProxySettings, experimentalUISettings: ExperimentalUISettings, statuses: [ProxyServerSettings: ProxyServerStatus], connectionStatus: ConnectionStatus) -> [ProxySettingsControllerEntry] {
+private func proxySettingsControllerEntries(theme: PresentationTheme, strings: PresentationStrings, state: ProxySettingsControllerState, proxySettings: ProxySettings, experimentalUISettings: ExperimentalUISettings, statuses: [ProxyServerSettings: ProxyServerStatus], connectionStatus: ConnectionStatus, showLocalProxy: Bool) -> [ProxySettingsControllerEntry] {
     var entries: [ProxySettingsControllerEntry] = []
     let customStrings = proxySettingsCustomStrings(strings)
 
     entries.append(.enabled(theme, strings.ChatSettings_ConnectionType_UseProxy, proxySettings.enabled, proxySettings.servers.isEmpty))
+    if showLocalProxy { entries.append(.localProxy(theme, strings.baseLanguageCode.lowercased().hasPrefix("ru") ? "Локальный прокси" : "Local Proxy")) }
     entries.append(.callsHeader(theme, customStrings.callsHeader))
     entries.append(.forceTcp(theme, customStrings.forceTcpTitle, experimentalUISettings.enableVoipTcp))
     entries.append(.forceTcpInfo(theme, customStrings.forceTcpInfo))
@@ -614,6 +628,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
        shareProxyListImpl?()
     })
     
+    arguments.openLocalProxy = { if let context { pushControllerImpl?(myakoGramWebSocketProxyController(context: context)) } }
     let proxySettings = Promise<ProxySettings>()
     proxySettings.set(accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
     |> map { sharedData -> ProxySettings in
@@ -636,6 +651,9 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
     
     let statusesContext = ProxyServersStatuses(network: network, servers: proxySettings.get()
     |> map { proxySettings -> [ProxyServerSettings] in
+        if proxySettings.enabled && proxySettings.localWebSocketEnabled && !proxySettings.localWebSocketFallback {
+            return proxySettings.localWebSocketServer.map { [$0] } ?? []
+        }
         return proxySettings.servers
     })
     
@@ -673,7 +691,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
         }
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(proxySettingsCustomStrings(presentationData.strings).connectionTitle), leftNavigationButton: leftNavigationButton, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: proxySettingsControllerEntries(theme: presentationData.theme, strings: presentationData.strings, state: state, proxySettings: proxySettings, experimentalUISettings: experimentalUISettings, statuses: statuses, connectionStatus: connectionStatus), style: .blocks, ensureVisibleItemTag: focusOnItemTag)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: proxySettingsControllerEntries(theme: presentationData.theme, strings: presentationData.strings, state: state, proxySettings: proxySettings, experimentalUISettings: experimentalUISettings, statuses: statuses, connectionStatus: connectionStatus, showLocalProxy: context != nil), style: .blocks, ensureVisibleItemTag: focusOnItemTag)
         
         return (controllerState, (listState, arguments))
     }

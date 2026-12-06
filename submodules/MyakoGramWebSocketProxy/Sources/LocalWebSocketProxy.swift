@@ -26,6 +26,8 @@ public struct LocalWebSocketProxyState: Equatable {
     public let lastFailure: LocalWebSocketProxyFailure?
     public let sentBytes: Int64
     public let receivedBytes: Int64
+    // Public Telegram endpoints of currently open bridges, never account data.
+    public var routes: [String] = []
 }
 
 // Fixed codes only. Never retain error descriptions, URLs, payloads or secrets.
@@ -444,7 +446,7 @@ public final class LocalWebSocketProxy: NSObject, URLSessionWebSocketDelegate, @
     }
 
     private func publish(_ phase: LocalWebSocketProxyState.Phase, milliseconds: Int? = nil) {
-        self.state = LocalWebSocketProxyState(phase: phase, activeConnections: self.clients.count, handshakeMilliseconds: milliseconds, lastFailure: self.lastFailure, sentBytes: self.sentBytes, receivedBytes: self.receivedBytes)
+        self.state = LocalWebSocketProxyState(phase: phase, activeConnections: self.clients.count, handshakeMilliseconds: milliseconds, lastFailure: self.lastFailure, sentBytes: self.sentBytes, receivedBytes: self.receivedBytes, routes: Array(Set(self.clients.values.compactMap { $0.activeRouteDescription })).sorted())
         self.observer?(self.state, self.endpoint)
     }
 
@@ -613,6 +615,10 @@ private final class LocalWebSocketBridge {
     private var timeout: DispatchWorkItem?
     private(set) var webSocket: URLSessionWebSocketTask?
     var isConnected: Bool { return self.didSendHandshake && !self.isClosed }
+    var activeRouteDescription: String? {
+        guard self.isConnected, let route = self.currentRoute else { return nil }
+        return route.host + " → " + (route.address ?? "DNS")
+    }
 
     init(connection: NWConnection, secret: Data, session: URLSession, queue: DispatchQueue, routeBook: DatacenterWebSocketRoutes = DatacenterWebSocketRoutes(), diagnostics: ProxyDiagnosticLog? = nil, diagnosticId: Int = 0, taskStarted: @escaping (URLSession, URLSessionWebSocketTask, Int) -> Void = { _, _, _ in }, opened: @escaping (Int) -> Void, failed: @escaping (LocalWebSocketProxyFailure) -> Void, transferred: @escaping (Int, Int) -> Void, closed: @escaping () -> Void) {
         self.connection = connection
