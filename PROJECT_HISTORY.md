@@ -682,3 +682,6 @@ Commit/push разрешены текущим поручением. Разреш
 - `submodules/TelegramUI/Sources/LocalChatMessageMenu.swift`
 - `submodules/TelegramUI/Sources/LocalChatProfileController.swift`
 - `submodules/TelegramUI/Sources/SharedAccountContext.swift`
+
+
+Сборка нативных локальных чатов: код f41be6571ed611b15be013b608a14d8006b39b1b и резервная ветка codex/before-native-local-chats отправлены на GitHub. Первый транспортный запрос workflow_dispatch завершился без HTTP-ответа (000); повторные чтения Actions подтвердили отсутствие нового запуска. Повторён запрос на ту же единственную разрешённую сборку, принят HTTP 204. API подтвердил ровно новый запуск №25 https://github.com/MyakoDev/MyakoGram/actions/runs/47712363403 с head_sha f41be6571ed611b15be013b608a14d8006b39b1b и статусом in_progress, use_bazel_cache=true. Дополнительных сборок не запускалось. Результат нативных тестов и компиляции ещё неизвестен, IPA не получен; испытания iPhone не проводились. Длительное наблюдение не запускается. Эта запись публикуется отдельным документационным коммитом и не меняет исходники уже начатой сборки. Разрешение на один полноценный запуск использовано; новый полный повтор автоматически не выполнять.
