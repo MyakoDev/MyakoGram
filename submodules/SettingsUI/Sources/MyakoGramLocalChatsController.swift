@@ -9,6 +9,7 @@ import ItemListUI
 import AccountContext
 import LegacyUI
 import AlertUI
+import PresentationDataUtils
 
 private final class LocalDemoActions {
     var action: (Int) -> Void = { _ in }
@@ -109,7 +110,7 @@ private func localDemoScreen(context: AccountContext, store: LocalDemoStore, cha
             }), TextAlertAction(type: .genericAction, title: data.strings.Common_Cancel, action: {})]))
         }
     }
-    let signal = combineLatest(context.sharedContext.presentationData, revision.get()) |> map { data, _ -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    let signal = combineLatest(context.sharedContext.presentationData, revision.get()) |> map { data, _ -> (ItemListControllerState, (ItemListNodeState, LocalDemoActions)) in
         let ru = data.strings.baseLanguageCode.hasPrefix("ru")
         // Invalidate native text/media layouts after a demo edit without writing Message records.
         let renderVersion = UInt32.random(in: 0 ... UInt32.max)
@@ -163,7 +164,7 @@ private func localDemoScreen(context: AccountContext, store: LocalDemoStore, cha
                 }
             }
             let message = make(record, number: number, attrs: attributes, media: media, replies: replies)
-            return context.sharedContext.makeLocalChatMessagePreviewItem(context: context, messages: [message], read: record.read, rotated: false, theme: data.theme, strings: data.strings, wallpaper: data.chatWallpaper, fontSize: data.chatFontSize, chatBubbleCorners: data.chatBubbleCorners, dateTimeFormat: data.dateTimeFormat, nameOrder: data.nameDisplayOrder, forcedResourceStatus: .Local, tapMessage: { _ in if let index = chat.messages.firstIndex(where: { $0.id == record.id }) { actions?.action(index) } }, clickThroughMessage: nil, backgroundNode: nil, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: true, rank: nil, rankRole: nil)
+            return context.sharedContext.makeLocalChatMessagePreviewItem(context: context, messages: [message], read: record.read, rotated: false, theme: data.theme, strings: data.strings, wallpaper: data.chatWallpaper, fontSize: data.chatFontSize, chatBubbleCorners: data.chatBubbleCorners, dateTimeFormat: data.dateTimeFormat, nameOrder: data.nameDisplayOrder, forcedResourceStatus: FileMediaResourceStatus(mediaStatus: .fetchStatus(.Local), fetchStatus: .Local), tapMessage: { _ in if let index = chat.messages.firstIndex(where: { $0.id == record.id }) { actions?.action(index) } }, clickThroughMessage: nil, backgroundNode: nil, availableReactions: nil, accountPeer: nil, isCentered: false, isPreview: true, isStandalone: true, rank: nil, rankRole: nil)
         }
         return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(chatId == nil ? (ru ? "Локальные чаты" : "Local Chats") : (ru ? "Локальный чат" : "Local Chat")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks), actions))
     }
