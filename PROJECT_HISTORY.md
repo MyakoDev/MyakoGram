@@ -779,3 +779,6 @@ API подтвердил success предыдущей сборки №27 https:/
 - `submodules/TelegramUI/Sources/LocalChatContents.swift`
 - `submodules/TelegramUI/Sources/LocalChatProfileController.swift`
 - `PROJECT_HISTORY.md`
+
+
+Изменения отправлены на GitHub в 849c198352968af34941e1fe4dafd5eb42dec5fe. Единственный новый полный workflow_dispatch принят HTTP 204, use_bazel_cache=true. API подтвердил сборку №28 https://github.com/MyakoDev/MyakoGram/actions/runs/47928447935 с этим точным head_sha и статусом in_progress. Повторных запросов запуска не отправлялось; разрешение текущего поручения на одну полную сборку использовано. Результат компиляции и испытания iPhone ещё неизвестны; длительное наблюдение не запускается. Прогресс и итоговые уведомления включены в workflow через ранее проверенного бота. Эта отдельная документационная запись не изменяет исходники уже начатой сборки и не запускает дополнительную компиляцию.
