@@ -20,6 +20,15 @@ import TextFormat
 import TelegramPresentationData
 import AlertComponent
 
+private func localAccessoryPanelMessage(state: ChatPresentationInterfaceState, id: EngineMessage.Id) -> EngineMessage? {
+    guard case let .customChatContents(contents) = state.subject,
+          let local = contents as? LocalChatContents,
+          let message = local.message(id) else {
+        return nil
+    }
+    return EngineMessage(message)
+}
+
 func textInputAccessoryPanel(
     context: AccountContext,
     chatPresentationInterfaceState: ChatPresentationInterfaceState,
@@ -71,7 +80,7 @@ func textInputAccessoryPanel(
             context: context,
             contents: .edit(ChatInputMessageAccessoryPanel.Contents.Edit(
                 id: editMessage.messageId,
-                message: { if case let .customChatContents(contents) = chatPresentationInterfaceState.subject, let local = contents as? LocalChatContents { return local.message(editMessage.messageId) }; return nil }()
+                message: localAccessoryPanelMessage(state: chatPresentationInterfaceState, id: editMessage.messageId)
             )),
             chatPeerId: chatPresentationInterfaceState.chatLocation.peerId,
             action: { _ in
@@ -219,7 +228,7 @@ func textInputAccessoryPanel(
                     id: replyMessageSubject.messageId,
                     quote: replyMessageSubject.quote,
                     innerSubject: replyMessageSubject.innerSubject,
-                    message: { if case let .customChatContents(contents) = chatPresentationInterfaceState.subject, let local = contents as? LocalChatContents { return local.message(replyMessageSubject.messageId) }; return nil }()
+                    message: localAccessoryPanelMessage(state: chatPresentationInterfaceState, id: replyMessageSubject.messageId)
                 )),
                 chatPeerId: chatPeerId,
                 action: { sourceView in

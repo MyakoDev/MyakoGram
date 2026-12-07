@@ -10,6 +10,17 @@ ROOT = Path(__file__).resolve().parents[2]
 SWIFT = shutil.which("swift")
 
 
+def swift_fragment(source, marker, opening="{", closing="}"):
+    start = source.index(marker)
+    first = source.index(opening, start)
+    depth = 1
+    for index in range(first + 1, len(source)):
+        depth += (source[index] == opening) - (source[index] == closing)
+        if depth == 0:
+            return source[start:index + 1]
+    raise ValueError("Unterminated Swift fragment: " + marker)
+
+
 @unittest.skipUnless(SWIFT, "Swift toolchain unavailable")
 class LocalDemoStoreTests(unittest.TestCase):
     def run_swift(self, fixture):
@@ -22,28 +33,78 @@ class LocalDemoStoreTests(unittest.TestCase):
     def test_business_initializer_covers_custom_contents_enum(self):
         # Compile the real enum and constructor switch before the expensive build.
         # Link is unused by this switch; the fixture avoids importing TelegramCore.
-        def declaration(source, marker):
-            start = source.index(marker)
-            opening = source.index("{", start)
-            depth = 1
-            for index in range(opening + 1, len(source)):
-                depth += (source[index] == "{") - (source[index] == "}")
-                if depth == 0:
-                    return source[start:index + 1]
-            self.fail("Unterminated Swift declaration: " + marker)
-
         account = (ROOT / "submodules/AccountContext/Sources/ChatController.swift").read_text(encoding="utf-8")
         business = (ROOT / "submodules/TelegramUI/Components/Settings/AutomaticBusinessMessageSetupScreen/Sources/AutomaticBusinessMessageSetupChatContents.swift").read_text(encoding="utf-8")
         fixture = "public enum TelegramBusinessChatLinks { public struct Link: Equatable { public init() {} } }\n"
-        fixture += declaration(account, "public enum ChatQuickReplyShortcutType") + "\n"
-        fixture += declaration(account, "public enum ChatCustomContentsKind") + "\n"
+        fixture += swift_fragment(account, "public enum ChatQuickReplyShortcutType") + "\n"
+        fixture += swift_fragment(account, "public enum ChatCustomContentsKind") + "\n"
         fixture += "func initialShortcut(kind: ChatCustomContentsKind) -> String {\nlet initialShortcut: String\n"
-        fixture += declaration(business, "switch kind") + "\nreturn initialShortcut\n}\n"
+        fixture += swift_fragment(business, "switch kind") + "\nreturn initialShortcut\n}\n"
         fixture += r'''
 assert(initialShortcut(kind: .localChat).isEmpty)
 assert(initialShortcut(kind: .quickReplyMessageInput(shortcut: "hello", shortcutType: .generic)) == "hello")
 assert(initialShortcut(kind: .businessLinkSetup(link: .init())).isEmpty)
 assert(initialShortcut(kind: .hashTagSearch(publicPosts: true)).isEmpty)
+'''
+        self.run_swift(fixture)
+
+    def test_accessory_panels_wrap_local_messages(self):
+        accessory = (ROOT / "submodules/TelegramUI/Sources/ChatInterfaceStateAccessoryPanels.swift").read_text(encoding="utf-8")
+        panel = (ROOT / "submodules/TelegramUI/Components/Chat/ChatInputMessageAccessoryPanel/Sources/ChatInputMessageAccessoryPanel.swift").read_text(encoding="utf-8")
+        engine = (ROOT / "submodules/TelegramCore/Sources/TelegramEngine/Messages/Message.swift").read_text(encoding="utf-8")
+        # Minimal unrelated state; the conversion, panel classes and both call
+        # expressions below come from production sources, not copied signatures.
+        fixture = r'''
+public typealias MessageId = Int32
+public typealias EngineMessageReplyQuote = String
+public typealias EngineMessageReplyInnerSubject = String
+public struct Message {
+    public let id: MessageId
+    public let stableVersion: UInt32
+}
+public final class EngineMessage {
+    public typealias Id = MessageId
+    private let impl: Message
+    public var id: Id { impl.id }
+    public var stableVersion: UInt32 { impl.stableVersion }
+'''
+        fixture += swift_fragment(engine, "public init(_ impl: Message)") + "\n}\n"
+        fixture += "public enum ChatInputMessageAccessoryPanel { public enum Contents {\n"
+        fixture += swift_fragment(panel, "public final class Reply") + "\n"
+        fixture += swift_fragment(panel, "public final class Edit") + "\n}}\n"
+        fixture += r'''
+enum Subject { case customChatContents(contents: AnyObject); case regular }
+struct ChatPresentationInterfaceState { let subject: Subject? }
+final class LocalChatContents {
+    let messages: [MessageId: Message]
+    init(_ messages: [MessageId: Message]) { self.messages = messages }
+    func message(_ id: MessageId) -> Message? { messages[id] }
+}
+struct EditState { let messageId: MessageId }
+struct ReplyState {
+    let messageId: MessageId
+    let quote: EngineMessageReplyQuote?
+    let innerSubject: EngineMessageReplyInnerSubject?
+}
+'''
+        fixture += swift_fragment(accessory, "private func localAccessoryPanelMessage") + "\n"
+        fixture += r'''
+let message = Message(id: 7, stableVersion: 3)
+let local = LocalChatContents([7: message])
+let chatPresentationInterfaceState = ChatPresentationInterfaceState(subject: .customChatContents(contents: local))
+let editMessage = EditState(messageId: 7)
+let replyMessageSubject = ReplyState(messageId: 7, quote: "quote", innerSubject: nil)
+let edit =
+'''
+        fixture += swift_fragment(accessory, "ChatInputMessageAccessoryPanel.Contents.Edit(", "(", ")") + "\nlet reply =\n"
+        fixture += swift_fragment(accessory, "ChatInputMessageAccessoryPanel.Contents.Reply(", "(", ")") + "\n"
+        fixture += r'''
+assert(edit.message?.id == 7 && edit.message?.stableVersion == 3)
+assert(reply.message?.id == 7 && reply.quote == "quote")
+assert(localAccessoryPanelMessage(state: chatPresentationInterfaceState, id: 8) == nil)
+assert(localAccessoryPanelMessage(state: ChatPresentationInterfaceState(subject: .regular), id: 7) == nil)
+assert(localAccessoryPanelMessage(state: ChatPresentationInterfaceState(subject: nil), id: 7) == nil)
+assert(localAccessoryPanelMessage(state: ChatPresentationInterfaceState(subject: .customChatContents(contents: NSObject())), id: 7) == nil)
 '''
         self.run_swift(fixture)
 
