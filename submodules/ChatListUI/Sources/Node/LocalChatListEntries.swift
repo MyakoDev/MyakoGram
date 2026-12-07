@@ -8,9 +8,7 @@ func localChatListEntries(store: LocalDemoStore, chats: [LocalDemoChat], state: 
     let ru = state.presentationData.strings.baseLanguageCode.hasPrefix("ru")
     return chats.map { chat in
         let marker = ru ? "Локальный чат" : "Local Chat"
-        var listProfile = chat
-        listProfile.lastName = [chat.lastName, "· " + marker].filter { !$0.isEmpty }.joined(separator: " ")
-        let peer = EnginePeer(store.localPeer(listProfile))
+        let peer = EnginePeer(store.localPeer(chat))
         var preview = chat
         preview.messages = Array(chat.messages.sorted { $0.date < $1.date }.suffix(1))
         if preview.messages.isEmpty {

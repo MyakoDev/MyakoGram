@@ -1839,8 +1839,8 @@ public final class ChatEmptyNode: ASDisplayNode {
         case let .emptyChat(emptyType):
             if case .customGreeting = emptyType {
                 contentType = .greeting
-            } else if case .customChatContents = interfaceState.subject {
-                contentType = .cloud
+            } else if case let .customChatContents(contents) = interfaceState.subject {
+                contentType = contents.kind == .localChat ? .regular : .cloud
             } else if case .replyThread = interfaceState.chatLocation {
                 if case .topic = emptyType {
                     contentType = .topic

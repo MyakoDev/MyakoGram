@@ -1442,6 +1442,7 @@ public final class PeerInfoAvatarListContainerNode: ASDisplayNode {
         return items.count == 0
     }
     
+    private var localAvatarKey: String?
     private var additionalEntryProgress: Signal<Float?, NoError>? = nil
     public func update(size: CGSize, peer: EnginePeer?, customNode: ASDisplayNode? = nil, additionalEntry: Signal<(TelegramMediaImageRepresentation, Float)?, NoError> = .single(nil), isExpanded: Bool, transition: ContainedViewLayoutTransition) {
         self.validLayout = size
@@ -1453,6 +1454,13 @@ public final class PeerInfoAvatarListContainerNode: ASDisplayNode {
         self.leftHighlightNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: fadeWidth, height: size.height))
         self.rightHighlightNode.frame = CGRect(origin: CGPoint(x: size.width - fadeWidth, y: 0.0), size: CGSize(width: fadeWidth, height: size.height))
         
+        if let peer, peer.id.namespace == Namespaces.Peer.Empty {
+            let key = peer.smallProfileImage?.resource.id.stringRepresentation ?? "empty"
+            if self.localAvatarKey != key {
+                self.localAvatarKey = key
+                self.initializedList = false
+            }
+        }
         if let peer = peer, !self.initializedList {
             self.initializedList = true
                     
@@ -1461,7 +1469,16 @@ public final class PeerInfoAvatarListContainerNode: ASDisplayNode {
                 return representation.flatMap { AvatarGalleryEntry(representation: $0.0, peer: peer) }
             }
             
-            self.disposable.set(combineLatest(queue: Queue.mainQueue(), peerInfoProfilePhotosWithCache(context: self.context, peerId: peer.id), entry).startStrict(next: { [weak self] completeAndEntries, entry in
+            let photos: Signal<(Bool, [AvatarGalleryEntry]), NoError>
+            if peer.id.namespace == Namespaces.Peer.Empty {
+                // Synthetic profiles are absent from Postbox. Use their local photo directly,
+                // without subscribing to cloud profile history or fetching cached peer data.
+                let entries = peer.smallProfileImage.map { [AvatarGalleryEntry(representation: $0, peer: peer)] } ?? []
+                photos = .single((true, entries))
+            } else {
+                photos = peerInfoProfilePhotosWithCache(context: self.context, peerId: peer.id)
+            }
+            self.disposable.set(combineLatest(queue: Queue.mainQueue(), photos, entry).startStrict(next: { [weak self] completeAndEntries, entry in
                 guard let strongSelf = self else {
                     return
                 }

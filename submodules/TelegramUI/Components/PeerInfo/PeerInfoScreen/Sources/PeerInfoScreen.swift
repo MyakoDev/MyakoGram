@@ -1542,6 +1542,10 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             guard let strongSelf = self else {
                 return
             }
+            if let controller = strongSelf.controller, let local = controller.localProfile {
+                local.action(controller, .edit)
+                return
+            }
             if strongSelf.state.updatingAvatar != nil {
                 let proceed = {
                     strongSelf.updateAvatarDisposable.set(nil)
@@ -1592,6 +1596,16 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         
         self.headerNode.navigationButtonContainer.performAction = { [weak self] key, source, gesture in
             guard let strongSelf = self else {
+                return
+            }
+            if let controller = strongSelf.controller, let local = controller.localProfile {
+                switch key {
+                case .back: controller.dismiss()
+                case .edit: local.action(controller, .edit)
+                case .more:
+                    if let source { strongSelf.displayLocalProfileMenu(sourceView: source.view, gesture: gesture) }
+                default: break
+                }
                 return
             }
             switch key {
@@ -2071,7 +2085,10 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         }
         
         let screenData: Signal<PeerInfoScreenData, NoError>
-        if self.isSettings {
+        if let localProfile = controller.localProfile {
+            self.privacySettings.set(.single(nil))
+            screenData = localProfile.screenData(context: context)
+        } else if self.isSettings {
             self.notificationExceptions.set(.single(NotificationExceptionsList(peers: [:], settings: [:]))
             |> then(
                 context.engine.peers.notificationExceptionsList()
@@ -2492,7 +2509,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             }
         })
 
-        self.refreshMessageTagStatsDisposable = context.engine.messages.refreshMessageTagStats(peerId: peerId, threadId: chatLocation.threadId, tags: [.video, .photo, .gif, .music, .voiceOrInstantVideo, .webPage, .file, .polls]).startStrict()
+        if controller.localProfile == nil {
+            self.refreshMessageTagStatsDisposable = context.engine.messages.refreshMessageTagStats(peerId: peerId, threadId: chatLocation.threadId, tags: [.video, .photo, .gif, .music, .voiceOrInstantVideo, .webPage, .file, .polls]).startStrict()
+        }
         
         if peerId.namespace == Namespaces.Peer.CloudChannel {
             self.translationStateDisposable = (chatTranslationState(context: context, peerId: peerId, threadId: nil)
@@ -2648,6 +2667,10 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     var canAttachVideo: Bool?
     
     func activateEdit() {
+        if let controller = self.controller, let local = controller.localProfile {
+            local.action(controller, .edit)
+            return
+        }
         (self.controller?.parent as? TabBarController)?.updateIsTabBarHidden(true, transition: .animated(duration: 0.3, curve: .linear))
         self.state = self.state.withIsEditing(true)
         var updateOnCompletion = false
@@ -6228,6 +6251,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     }
     
     func openAvatarGallery(peer: EnginePeer, entries: [AvatarGalleryEntry], centralEntry: AvatarGalleryEntry?, animateTransition: Bool) {
+        guard self.controller?.localProfile == nil else { return }
         let entriesPromise = Promise<[AvatarGalleryEntry]>(entries)
         let galleryController = AvatarGalleryController(context: self.context, peer: peer, sourceCorners: .round, remoteEntries: entriesPromise, skipInitial: true, centralEntryIndex: centralEntry.flatMap { entries.firstIndex(of: $0) }, replaceRootController: { controller, ready in
         })
@@ -6288,6 +6312,7 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
     let context: AccountContext
     let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?
     public let peerId: PeerId
+    let localProfile: LocalPeerInfoProfile?
     private let avatarInitiallyExpanded: Bool
     private let isOpenedFromChat: Bool
     private let nearbyPeerDistance: Int32?
@@ -6392,11 +6417,13 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
         switchToGiftsTarget: PeerInfoSwitchToGiftsTarget? = nil,
         switchToGroupsInCommon: Bool = false,
         switchToStoryFolder: Int64? = nil,
-        switchToMediaTarget: PeerInfoSwitchToMediaTarget? = nil
+        switchToMediaTarget: PeerInfoSwitchToMediaTarget? = nil,
+        localProfile: LocalPeerInfoProfile? = nil
     ) {
         self.context = context
         self.updatedPresentationData = updatedPresentationData
         self.peerId = peerId
+        self.localProfile = localProfile
         self.avatarInitiallyExpanded = avatarInitiallyExpanded
         self.isOpenedFromChat = isOpenedFromChat
         self.nearbyPeerDistance = nearbyPeerDistance

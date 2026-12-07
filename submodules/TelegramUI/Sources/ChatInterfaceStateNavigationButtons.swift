@@ -172,7 +172,7 @@ func rightNavigationButtonForChatInterfaceState(context: AccountContext, present
     if case let .customChatContents(customChatContents) = presentationInterfaceState.subject {
         switch customChatContents.kind {
         case .localChat:
-            return moreInfoNavigationButton ?? chatInfoNavigationButton
+            return chatInfoNavigationButton ?? moreInfoNavigationButton
         case .hashTagSearch:
             return nil
         case let .quickReplyMessageInput(_, shortcutType):

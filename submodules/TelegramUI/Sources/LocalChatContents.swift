@@ -27,12 +27,12 @@ final class LocalChatContents: ChatLocalContentsProtocol {
         let ru = context.sharedContext.currentPresentationData.with { $0.strings.baseLanguageCode.hasPrefix("ru") }
         let marker = ru ? "Локальный чат" : "Local Chat"
         guard let chat else { return marker }
-        if chat.online == true { return marker + " · " + (ru ? "в сети" : "online") }
+        if chat.online == true { return (ru ? "в сети" : "online") + " · " + marker }
         if let date = chat.lastSeen {
             let formatter = DateFormatter(); formatter.dateStyle = .short; formatter.timeStyle = .short
-            return marker + " · " + formatter.string(from: date)
+            return formatter.string(from: date) + " · " + marker
         }
-        return marker + (chat.status.isEmpty ? "" : " · " + chat.status)
+        return [chat.status, marker].filter { !$0.isEmpty }.joined(separator: " · ")
     }
     var profileUpdates: Signal<Void, NoError> { return store.updates |> map { _ -> Void in } }
     var messageLimit: Int? { nil }
@@ -182,6 +182,16 @@ func localChatStore(_ context: AccountContext) throws -> LocalDemoStore {
     return store
 }
 
+private func localChatWallpaper(store: LocalDemoStore, chat: LocalDemoChat?) -> TelegramWallpaper? {
+    guard let data = chat?.wallpaperData, let wallpaper = try? JSONDecoder().decode(TelegramWallpaperNativeCodable.self, from: data).value else { return nil }
+    if case let .image(representations, settings) = wallpaper, let token = chat?.wallpaperImage, let url = try? store.file(token) {
+        // App containers may move after an update: resolve the token in the current store.
+        let resource = LocalFileReferenceMediaResource(localFilePath: url.path, randomId: LocalDemoStore.resourceNumber(token))
+        return .image(representations.map { TelegramMediaImageRepresentation(dimensions: $0.dimensions, resource: resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false) }, settings)
+    }
+    return wallpaper
+}
+
 func localChatController(context: AccountContext, store: LocalDemoStore, id: UUID) -> ViewController {
     let contents = LocalChatContents(context: context, store: store, id: id)
     if store.removedFile == nil {
@@ -191,20 +201,33 @@ func localChatController(context: AccountContext, store: LocalDemoStore, id: UUI
             let _ = context.account.postbox.mediaBox.removeCachedResources([resource.id], force: true).start()
         }
     }
-    let initialWallpaper = contents.chat?.wallpaperData.flatMap { try? JSONDecoder().decode(TelegramWallpaperNativeCodable.self, from: $0).value }
+    func prepareWallpaper(_ wallpaper: TelegramWallpaper?, chat: LocalDemoChat?) {
+        guard case let .image(representations, _)? = wallpaper else { return }
+        for representation in representations {
+            guard let resource = representation.resource as? LocalFileReferenceMediaResource,
+                  context.account.postbox.mediaBox.completedResourcePath(resource) == nil,
+                  let token = chat?.wallpaperImage,
+                  let url = try? store.file(token), url.path == resource.localFilePath,
+                  let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { continue }
+            context.account.postbox.mediaBox.storeResourceData(resource.id, data: data, synchronous: true)
+        }
+    }
+    let initialWallpaper = localChatWallpaper(store: store, chat: contents.chat)
+    prepareWallpaper(initialWallpaper, chat: contents.chat)
     let controller = ChatControllerImpl(context: context, chatLocation: .customChatContents, subject: .customChatContents(contents: contents), params: ChatControllerParams(forcedWallpaper: initialWallpaper))
     let updateAppearance: () -> Void = { [weak controller, weak contents] in
         guard let controller, let contents, let chat = contents.chat else { return }
-        let wallpaper = chat.wallpaperData.flatMap { try? JSONDecoder().decode(TelegramWallpaperNativeCodable.self, from: $0).value }
+        let wallpaper = localChatWallpaper(store: store, chat: chat)
+        prepareWallpaper(wallpaper, chat: chat)
         controller.forcedWallpaper = wallpaper
+        let effectiveWallpaper = wallpaper ?? context.sharedContext.currentPresentationData.with { $0.chatWallpaper }
         guard controller.isNodeLoaded else { return }
         let pinned = chat.messages.filter { $0.pinned == true }.last.flatMap { record in contents.renderedMessages(chat).first { $0.id.id == record.localIndex } }
         controller.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
-            var state = state.updatedPinnedMessage(pinned.map { ChatPinnedMessage(message: $0, index: 0, totalCount: chat.messages.filter { $0.pinned == true }.count, topMessageId: $0.id) })
-            if let wallpaper { state = state.updatedChatWallpaper(wallpaper) }
-            return state
+            let state = state.updatedPinnedMessage(pinned.map { ChatPinnedMessage(message: $0, index: 0, totalCount: chat.messages.filter { $0.pinned == true }.count, topMessageId: $0.id) })
+            return state.updatedChatWallpaper(effectiveWallpaper)
         })
-        if let wallpaper { controller.chatBackgroundNode.update(wallpaper: wallpaper, animated: true) }
+        controller.chatBackgroundNode.update(wallpaper: effectiveWallpaper, animated: true)
     }
     contents.observe((contents.profileUpdates |> deliverOnMainQueue).start(next: { _ in updateAppearance() }))
     contents.observe((controller.ready.get() |> filter { $0 } |> take(1) |> deliverOnMainQueue).start(next: { _ in updateAppearance() }))

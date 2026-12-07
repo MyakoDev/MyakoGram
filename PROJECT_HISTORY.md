@@ -740,3 +740,42 @@ build-ipa.sh дополнен только сохранением прежнег
 Проверки до отправки: 49 тестов обнаружены, 25 прошли, 24 нативных теста пропущены на Windows; 13 новых офлайн-тестов уведомлений прошли. Пройдены YAML/Bash syntax всех трёх workflow, проверки контекстов (runner не используется в job.env), ручного триггера, IPA-артефакта, секретов/кэша и git diff --check. Фактический Bot API/быстрый тест workflow на момент записи ещё не проверены. Изучены актуальные официальные Bot API, Bazel 8.4.2 BEP proto и документация GitHub по контекстам/cancellation/artifact outputs.
 
 Изменённые файлы: .github/scripts/telegram-build-notify.py; .github/scripts/test_telegram_build_notify.py; .github/scripts/build-ipa.sh; .github/scripts/test_build_workflow.py; .github/workflows/build.yml; .github/workflows/telegram-notifications-test.yml; .github/workflows/telegram-notifications-finalize.yml; PROJECT_HISTORY.md. Исходники приложения, рабочий прокси, TLS и proxy-stable-v1 не менялись. Чужие изменения двух submodules, icon.png и файл с именем `") {` сохранены.
+
+
+### 08.12.2026 — фактическая проверка Telegram-уведомлений
+
+Код уведомлений d188c89b974db1e3ca58e0fcfc611a93e5bc2f05 отправлен на GitHub. Отдельный быстрый ручной тест №1 https://github.com/MyakoDev/MyakoGram/actions/runs/47923901909 завершился success: Bot API подтвердил первоначальное сообщение, минимум два автономных обновления за 70 секунд и финальное редактирование; шаг Verify final Telegram delivery прошёл. Это была явно обозначенная имитация двух этапов, без Bazel/iOS/IPA. Резервный workflow завершения https://github.com/MyakoDev/MyakoGram/actions/runs/47924186231 также завершился success. Живой сценарий отмены runner и ручное нажатие /status пользователем пока не проверялись. Полная компиляция ради этого короткого теста не запускалась.
+
+### 08.12.2026 — нативный профиль локальных чатов и исправления аватара/фона
+
+Новые скриншоты пользователя показали неудачный профиль из settings-карточки, большой центральный блок инструкций, дублирующуюся подпись в имени списка, отсутствующий аватар списка и проблему с фоном. Пользователь разрешил компиляцию сообщением «компиляцию разрешаю, сделай только чтоб было максимально как у телеги»; это разрешение на ОДИН новый полный workflow_dispatch Build MyakoGram с use_bazel_cache=true после этих исправлений. Commit/push разрешены. Разрешение на предыдущий короткий тест не используется как разрешение на IPA; новый полный запуск на момент записи ещё не отправлен. Дополнительные полные повторы автоматически не запускать. Длительное наблюдение за компиляцией по прежней просьбе не возобновляется.
+
+API подтвердил success предыдущей сборки №27 https://github.com/MyakoDev/MyakoGram/actions/runs/47907748439 из 960306a2bed18adec75afec356959901ec584482. Это результат предыдущих исходников, не проверка нынешних изменений. Неизменяемый proxy-stable-v1 по-прежнему указывает на 6dd55f04a6212bc66c572195cff0b534130f46c1; тег не изменялся.
+
+Отображение локального профиля переведено на настоящий PeerInfoScreenImpl/PeerInfoHeaderNode: штатный большой аватар с раскрытием в шапке, имя, декоративные значки/цвет профиля, строки описания и username, нативные кнопки сообщения/«Ещё» и контекстное меню. Отдельный локальный LocalPeerInfoProfile подаёт данные из LocalDemoStore вместо peerInfoScreenData и сетевых источников. Нет серверных shared-media/story-панелей, облачной истории аватаров и refreshMessageTagStats для локального профиля. Кнопки/входы редактирования направлены в прежний локальный редактор; сообщение возвращает в текущий чат, удаление требует подтверждения и удаляет локальное хранилище. Username копируется как текст, не открывает реального пользователя. Облачные действия галереи аватаров заблокированы; раскрытие фото в нативной шапке остаётся. Синтетический ID namespace Empty выводится из UUID, введённый пользователем ID остаётся только локальной подписью. Обычные профили используют прежний путь. Удалён уже не используемый неудачный адаптер LocalPeerInfoMoreItem.
+
+В шапке переписки приоритет получил штатный аватар вместо кнопки многоточия. Имя в списке больше не содержит искусственного суффикса; компактная постоянная отметка «Локальный чат» сохранена в подзаголовке профиля/переписки и превью списка. Большая инструкция пустого локального чата заменена обычным Telegram Conversation_EmptyPlaceholder; реальные bubbles/composer/history остаются прежними нативными компонентами.
+
+Причина аватара списка установлена в AvatarNode.setPeerV2: прямой thumbnail cache требует PeerReference, которого нет у синтетического namespace Empty. В ChatListItem локальный LocalFileReferenceMediaResource теперь использует старый штатный setPeer, умеющий standalone-загрузку локального файла. В нативном списке аватаров синтетического профиля фото подаётся напрямую из переданного peer, без попыток читать отсутствующего пользователя из Postbox/облака; смена ресурса обновляет его и после редактирования.
+
+Причина фона из галереи: chatControllerBackgroundImage/Signal для .image читает completedResourcePath в MediaBox и не выполняет первичную загрузку этого локального файла. Перед показом фон подготавливается в account MediaBox по проверенному токену LocalDemoStore; shared/global MediaBox не заполняется. При чтении путь восстанавливается из актуального каталога хранилища, включая перенос app container при обновлении. Фон копируется и в изолированный предварительный просмотр. Добавлен сброс фона к текущей теме; обновление состояния/WallpaperBackgroundNode теперь применяется и при сбросе. Глобальные настройки оформления аккаунта не меняются, очистка local media использует прежний removedFile обработчик.
+
+Предварительные проверки: 49 тестов обнаружены, 25 выполнены успешно, 24 пропущены на Windows из-за отсутствия Swift/macOS/Bazel. Пройдены tree-sitter синтаксис всех 12 изменённых/новых Swift-файлов, сопоставление всех 43 меток аргументов с реальным PeerInfoScreenData.init, доступность использованных public API, glob и зависимости PeerInfoScreen/TelegramUI/ChatListUI, отсутствие вызывающих удалённый адаптер, git diff --check. Первичная вспомогательная проверка зависимостей ошибочно искала SwiftSignalKit по короткому пути; реальный BUILD использует существующий //submodules/SSignalKit/SwiftSignalKit, повторная проверка с фактическим путём прошла. BUILD-файлы не требовали изменений. Нативная компиляция этих UI-изменений и внешний вид на iPhone ещё не подтверждены.
+
+Сетевое ядро, рабочие маршруты DC2/DC4, TLS-проверка, AutomaticProxyBootstrap, настройки внешних прокси, островок MyakoGram, Bazel-кэш и секреты этим UI-этапом не менялись. Чужие изменения LottieCpp/dav1d, icon.png и файл с именем `") {` сохранены и не входят в коммит. На физическом iPhone после новой сборки проверить: смену аватара во всех трёх местах и после перезапуска, цвет/раскрытие профиля/меню, фон из галереи/сброс/preview, светлую и тёмную темы, обычные реальные чаты, локальные сообщения/вложения/редактирование/удаление и сохранность работы прокси без VPN. Успешная компиляция не заменяет эти проверки.
+
+Изменённые файлы текущего UI-этапа:
+- `submodules/ChatListUI/Sources/Node/ChatListItem.swift`
+- `submodules/ChatListUI/Sources/Node/LocalChatListEntries.swift`
+- `submodules/PeerInfoAvatarListNode/Sources/PeerInfoAvatarListNode.swift`
+- `submodules/TelegramUI/Components/Chat/ChatEmptyNode/Sources/ChatEmptyNode.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoMoreItem.swift` — удалён
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoProfile.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoData.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreen.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenPerformButtonAction.swift`
+- `submodules/TelegramUI/Sources/ChatInterfaceStateNavigationButtons.swift`
+- `submodules/TelegramUI/Sources/LocalChatContents.swift`
+- `submodules/TelegramUI/Sources/LocalChatProfileController.swift`
+- `PROJECT_HISTORY.md`

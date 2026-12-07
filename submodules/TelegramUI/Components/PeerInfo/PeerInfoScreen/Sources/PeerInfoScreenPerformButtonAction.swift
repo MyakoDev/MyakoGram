@@ -19,6 +19,15 @@ extension PeerInfoScreenNode {
         guard let controller = self.controller else {
             return
         }
+        if controller.localProfile != nil {
+            switch key {
+            case .message: controller.dismiss()
+            case .more:
+                if let source = buttonNode?.referenceNode.view { self.displayLocalProfileMenu(sourceView: source, gesture: gesture) }
+            default: break
+            }
+            return
+        }
         switch key {
         case .message:
             if let navigationController = controller.navigationController as? NavigationController, let peer = self.data?.peer {

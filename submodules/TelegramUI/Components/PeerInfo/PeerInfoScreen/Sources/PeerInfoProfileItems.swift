@@ -41,6 +41,19 @@ func infoItems(data: PeerInfoScreenData?, context: AccountContext, presentationD
         return []
     }
     
+    if let controller = interaction.getController() as? PeerInfoScreenImpl, let local = controller.localProfile {
+        guard let chat = local.chat else { return [] }
+        let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
+        var rows: [PeerInfoScreenItem] = []
+        if !chat.bio.isEmpty {
+            rows.append(PeerInfoScreenLabeledValueItem(id: 3002, label: ru ? "О себе" : "Bio", text: chat.bio, textColor: .primary, textBehavior: .multiLine(maxLines: 100, enabledEntities: []), action: nil, requestLayout: { _ in }))
+        }
+        if !chat.username.isEmpty {
+            rows.append(PeerInfoScreenLabeledValueItem(id: 3001, label: presentationData.strings.Profile_Username, text: "@" + chat.username, textColor: .accent, action: { _, _ in UIPasteboard.general.string = "@" + chat.username }, requestLayout: { _ in }))
+        }
+        rows.append(PeerInfoScreenLabeledValueItem(id: 3003, label: ru ? "Локальный ID" : "Local ID", text: chat.displayId, textColor: .primary, action: nil, requestLayout: { _ in }))
+        return [(InfoSection.peerInfo, rows)]
+    }
     var currentPeerInfoSection: InfoSection = .peerInfo
         
     var items: [InfoSection: [PeerInfoScreenItem]] = [:]
