@@ -19,6 +19,34 @@ class LocalDemoStoreTests(unittest.TestCase):
             result = subprocess.run([SWIFT, str(script)], capture_output=True, text=True, timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_business_initializer_covers_custom_contents_enum(self):
+        # Compile the real enum and constructor switch before the expensive build.
+        # Link is unused by this switch; the fixture avoids importing TelegramCore.
+        def declaration(source, marker):
+            start = source.index(marker)
+            opening = source.index("{", start)
+            depth = 1
+            for index in range(opening + 1, len(source)):
+                depth += (source[index] == "{") - (source[index] == "}")
+                if depth == 0:
+                    return source[start:index + 1]
+            self.fail("Unterminated Swift declaration: " + marker)
+
+        account = (ROOT / "submodules/AccountContext/Sources/ChatController.swift").read_text(encoding="utf-8")
+        business = (ROOT / "submodules/TelegramUI/Components/Settings/AutomaticBusinessMessageSetupScreen/Sources/AutomaticBusinessMessageSetupChatContents.swift").read_text(encoding="utf-8")
+        fixture = "public enum TelegramBusinessChatLinks { public struct Link: Equatable { public init() {} } }\n"
+        fixture += declaration(account, "public enum ChatQuickReplyShortcutType") + "\n"
+        fixture += declaration(account, "public enum ChatCustomContentsKind") + "\n"
+        fixture += "func initialShortcut(kind: ChatCustomContentsKind) -> String {\nlet initialShortcut: String\n"
+        fixture += declaration(business, "switch kind") + "\nreturn initialShortcut\n}\n"
+        fixture += r'''
+assert(initialShortcut(kind: .localChat).isEmpty)
+assert(initialShortcut(kind: .quickReplyMessageInput(shortcut: "hello", shortcutType: .generic)) == "hello")
+assert(initialShortcut(kind: .businessLinkSetup(link: .init())).isEmpty)
+assert(initialShortcut(kind: .hashTagSearch(publicPosts: true)).isEmpty)
+'''
+        self.run_swift(fixture)
+
     def test_persistence_identity_replies_media_and_complete_deletion(self):
         self.run_swift(r'''
 let fm = FileManager.default

@@ -205,6 +205,8 @@ final class AutomaticBusinessMessageSetupChatContents: ChatCustomContentsProtoco
         
         let initialShortcut: String
         switch kind {
+        case .localChat:
+            initialShortcut = ""
         case let .quickReplyMessageInput(shortcut, _):
             initialShortcut = shortcut
         case .businessLinkSetup:
