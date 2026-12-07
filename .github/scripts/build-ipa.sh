@@ -46,8 +46,8 @@ build-input/bazel build Telegram/Telegram \
   --profile="$metrics_root/profile.json.gz" \
   --repository_cache="$cache_root/repository" \
   --disk_cache="$disk_cache" \
-  --remote_cache=
-build_status=$?
+  --remote_cache= 2>&1 | tee "$metrics_root/progress.log"
+build_status=${PIPESTATUS[0]}
 set -e
 printf '%s\n' "$((SECONDS - started))" > "$metrics_root/elapsed-seconds.txt"
 exit "$build_status"

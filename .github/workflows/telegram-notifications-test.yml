@@ -1,0 +1,95 @@
+name: Test Telegram build notifications
+
+on:
+  workflow_dispatch:
+    inputs:
+      outcome:
+        description: "ТЕСТ: какой итог имитировать (компиляция не запускается)"
+        type: choice
+        options: [success, failure, cancelled]
+        default: success
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  notification-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Test notification code offline
+        run: python3 -m unittest discover -s .github/scripts -p 'test_telegram_build_notify.py' -v
+
+      - name: Start Telegram notification
+        id: telegram-start
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/telegram-build-notify.py start --test
+
+      - name: Verify bot is configured
+        env:
+          NOTIFICATIONS_ENABLED: ${{ steps.telegram-start.outputs.enabled }}
+        run: |
+          if [ "$NOTIFICATIONS_ENABLED" != "true" ]; then
+            echo '::error::ТЕСТ: не удалось отправить начальное сообщение. Проверьте Secrets и доступ бота к чату.'
+            exit 1
+          fi
+
+      - name: Save initial Telegram message reference
+        if: ${{ steps.telegram-start.outputs.enabled == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: Telegram-state-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/myakogram-telegram-${{ github.run_id }}-${{ github.run_attempt }}/public-state.json
+          if-no-files-found: ignore
+          retention-days: 2
+
+      - name: Simulate build progress
+        env:
+          TEST_OUTCOME: ${{ inputs.outcome }}
+        run: python3 .github/scripts/telegram-build-notify.py simulate --test-outcome "$TEST_OUTCOME" --seconds 70
+
+      - name: Finish Telegram notification
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          TEST_OUTCOME: ${{ inputs.outcome }}
+        run: python3 .github/scripts/telegram-build-notify.py finish --result "${{ job.status }}" --test-outcome "$TEST_OUTCOME"
+
+      - name: Save final Telegram receipt
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: Telegram-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/myakogram-telegram-${{ github.run_id }}-${{ github.run_attempt }}/receipt.json
+          if-no-files-found: ignore
+          retention-days: 2
+
+      - name: Verify final Telegram delivery
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP']) / ('myakogram-telegram-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'])
+          receipt = json.loads((root / 'receipt.json').read_text())
+          assert receipt['delivered'], 'ТЕСТ: финальное редактирование сообщения не подтверждено Telegram'
+          assert receipt['delivery'].get('automatic', 0) >= 2, 'ТЕСТ: не подтверждены периодические обновления сообщения'
+          print('ТЕСТ: начало, периодические обновления и финальное редактирование подтверждены Bot API; IPA не создавался.')
+          PY

@@ -125,6 +125,11 @@ class ConfigurationTests(unittest.TestCase):
         self.assertIn("--remote_cache=", invocations["private"])
         for mode in ("public", "private"):
             self.assertIn("--remote_download_outputs=all", invocations[mode])
+        mock.write_text('#!/usr/bin/env bash\nprintf "[3 / 5] test progress\\n"\nexit 23\n', newline="\n")
+        result = subprocess.run([BASH, ".github/scripts/build-ipa.sh", "private"], cwd=self.root,
+                                env=self.env, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 23)  # tee must not hide a Bazel failure.
+        self.assertIn("[3 / 5]", (self.root / "myakogram-build-metrics/private/progress.log").read_text())
 
 
 class WorkflowTests(unittest.TestCase):
@@ -143,7 +148,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(toggle["type"], "boolean")
         self.assertEqual(toggle["default"], "true")
         self.assertEqual(self.workflow["jobs"]["build"]["runs-on"], "macos-15-intel")
-        upload = next(s for s in self.steps if s.get("uses", "").startswith("actions/upload-artifact@"))
+        upload = next(s for s in self.steps if s.get("name") == "Upload MyakoGram IPA")
         self.assertEqual(upload["with"]["path"], "artifacts/MyakoGram.ipa")
         self.assertEqual(upload["with"]["retention-days"], "7")
 
@@ -167,6 +172,25 @@ class WorkflowTests(unittest.TestCase):
         self.assertGreater(build_index, config_index)
         self.assertNotIn("if", self.steps[config_index])
         self.assertNotIn("if", self.steps[build_index])
+
+    def test_notification_secrets_and_raw_metrics_are_isolated(self):
+        self.assertNotIn("TELEGRAM_BOT_TOKEN", self.workflow["jobs"]["build"].get("env", {}))
+        for step in self.steps:
+            if "TELEGRAM_BOT_TOKEN" in step.get("env", {}):
+                self.assertIn(step["name"], ("Start Telegram notification", "Finish Telegram notification"))
+                self.assertEqual(step["continue-on-error"], "true")
+        finish = next(s for s in self.steps if s["name"] == "Finish Telegram notification")
+        self.assertIn("always()", finish["if"])
+        stats = next(s for s in self.steps if s["name"] == "Upload build statistics")
+        self.assertNotIn("progress.log", stats["with"]["path"])
+        self.assertNotIn("events.jsonl", stats["with"]["path"])
+        test = yaml.load((ROOT / ".github/workflows/telegram-notifications-test.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        self.assertEqual(set(test["on"]), {"workflow_dispatch"})
+        self.assertNotIn("build-ipa.sh", json_text := str(test))
+        self.assertNotIn("bazel build", json_text)
+        finalizer = yaml.load((ROOT / ".github/workflows/telegram-notifications-finalize.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        self.assertEqual(set(finalizer["on"]), {"workflow_run"})
+        self.assertEqual(finalizer["jobs"]["notify"]["steps"][0]["with"]["ref"], "master")
 
     @unittest.skipUnless(BASH, "Bash is required for syntax checks")
     def test_workflow_shell_syntax(self):

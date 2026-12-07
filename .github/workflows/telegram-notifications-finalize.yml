@@ -1,0 +1,34 @@
+name: Finalize Telegram build notification
+
+on:
+  workflow_run:
+    workflows: [Build MyakoGram, Test Telegram build notifications]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  notify:
+    if: ${{ github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # Trusted default branch only. Never execute the completed run's artifact/code.
+      - name: Checkout notification code
+        uses: actions/checkout@v6
+        with:
+          ref: master
+          submodules: false
+          persist-credentials: false
+
+      - name: Finalize Telegram message
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          MYAKOGRAM_NOTIFY_DIR: ${{ runner.temp }}/myakogram-telegram-finalizer
+        run: python3 .github/scripts/telegram-build-notify.py finalize

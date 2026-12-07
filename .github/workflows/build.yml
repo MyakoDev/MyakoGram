@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -23,6 +24,27 @@ jobs:
           submodules: recursive
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Start Telegram notification
+        id: telegram-start
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          USE_BAZEL_CACHE: ${{ inputs.use_bazel_cache }}
+        run: python3 .github/scripts/telegram-build-notify.py start
+
+      - name: Save initial Telegram message reference
+        if: ${{ steps.telegram-start.outputs.enabled == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: Telegram-state-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/myakogram-telegram-${{ github.run_id }}-${{ github.run_attempt }}/public-state.json
+          if-no-files-found: ignore
+          retention-days: 2
 
       - name: Select Xcode
         run: |
@@ -45,6 +67,7 @@ jobs:
 
       - name: Check message formatting
         run: |
+          python3 -m unittest discover -s .github/scripts -p 'test_telegram_build_notify.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_text_formatting.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_push_environment.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_message_archive.py' -v
@@ -158,6 +181,7 @@ jobs:
           cp bazel-bin/Telegram/Telegram.ipa artifacts/MyakoGram.ipa
 
       - name: Upload MyakoGram IPA
+        id: ipa-artifact
         uses: actions/upload-artifact@v7
         with:
           name: MyakoGram
@@ -175,3 +199,25 @@ jobs:
             ${{ runner.temp }}/myakogram-build-metrics/build-statistics.md
           if-no-files-found: ignore
           retention-days: 7
+
+
+      - name: Finish Telegram notification
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          IPA_ARTIFACT_ID: ${{ steps.ipa-artifact.outputs.artifact-id }}
+        run: python3 .github/scripts/telegram-build-notify.py finish --result "${{ job.status }}"
+
+      - name: Save final Telegram receipt
+        if: ${{ always() }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: Telegram-receipt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/myakogram-telegram-${{ github.run_id }}-${{ github.run_attempt }}/receipt.json
+          if-no-files-found: ignore
+          retention-days: 2
