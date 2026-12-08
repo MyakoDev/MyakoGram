@@ -40,12 +40,13 @@ final class LocalChatDatePicker: UIViewController {
     var close: (() -> Void)?
     private let picker = UIDatePicker()
     private let done: (Date) -> Void
-    init(date: Date, done: @escaping (Date) -> Void) { self.done = done; super.init(nibName: nil, bundle: nil); picker.date = date }
+    private let minimum: Date?
+    init(date: Date, minimum: Date? = nil, done: @escaping (Date) -> Void) { self.done = done; self.minimum = minimum; super.init(nibName: nil, bundle: nil); picker.date = date }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
         super.viewDidLoad(); view.backgroundColor = .systemBackground
         picker.datePickerMode = .dateAndTime
-        picker.minimumDate = Date(timeIntervalSince1970: 0); picker.maximumDate = Date(timeIntervalSince1970: TimeInterval(Int32.max))
+        picker.minimumDate = minimum ?? Date(timeIntervalSince1970: 0); picker.maximumDate = Date(timeIntervalSince1970: TimeInterval(Int32.max))
         if #available(iOS 13.4, *) { picker.preferredDatePickerStyle = .wheels }
         picker.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(picker)
         NSLayoutConstraint.activate([picker.centerXAnchor.constraint(equalTo: view.centerXAnchor), picker.centerYAnchor.constraint(equalTo: view.centerYAnchor)])

@@ -51,7 +51,15 @@ func infoItems(data: PeerInfoScreenData?, context: AccountContext, presentationD
         if !chat.username.isEmpty {
             rows.append(PeerInfoScreenLabeledValueItem(id: 3001, label: presentationData.strings.Profile_Username, text: "@" + chat.username, textColor: .accent, action: { _, _ in UIPasteboard.general.string = "@" + chat.username }, requestLayout: { _ in }))
         }
-        return [(InfoSection.peerInfo, rows)]
+        let actions: [PeerInfoScreenItem] = [
+            PeerInfoScreenActionItem(id: 6002, text: chat.isContact == true ? (ru ? "Удалить из контактов" : "Delete Contact") : presentationData.strings.PeerInfo_AddToContacts, action: { [weak controller] in if let controller { local.action(controller, .contact) } }),
+            PeerInfoScreenActionItem(id: 6003, text: chat.blocked == true ? presentationData.strings.Conversation_Unblock : presentationData.strings.Conversation_BlockUser, color: .destructive, action: { [weak controller] in if let controller { local.action(controller, .block) } })
+        ]
+        var gifts: [PeerInfoScreenItem] = [PeerInfoScreenActionItem(id: 7000, text: ru ? "Добавить подарок" : "Add Gift", action: { [weak controller] in if let controller { local.action(controller, .addGift) } })]
+        if !(chat.gifts ?? []).isEmpty {
+            gifts.append(LocalPeerInfoGiftsItem(gifts: chat.gifts ?? [], action: { [weak controller] id in if let controller { local.action(controller, .gift(id)) } }))
+        }
+        return [(InfoSection.peerInfo, rows), (InfoSection.peerInfoTrailing, actions), (InfoSection.balances, gifts)]
     }
     var currentPeerInfoSection: InfoSection = .peerInfo
         

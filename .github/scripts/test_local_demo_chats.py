@@ -297,6 +297,75 @@ let preserved = try Data(contentsOf: metadata)
 assert(preserved == corrupt)
 ''')
 
+    def test_pending_delivery_persistence_block_and_exactly_once(self):
+        self.run_swift(r'''
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: root) }
+let store = try LocalDemoStore(directory: root)
+let future = Date().addingTimeInterval(3600)
+var chat = LocalDemoChat(); chat.firstName = "Timer"
+var existing = LocalDemoMessage(); existing.text = "Visible"
+var pending = LocalDemoMessage(); pending.text = "Later"; pending.outgoing = false; pending.read = false; pending.scheduledAt = future; pending.date = future
+chat.messages = [existing, pending]
+try store.update { $0 = [chat] }
+assert(store.chats[0].visibleMessages.map(\.text) == ["Visible"])
+let reopened = try LocalDemoStore(directory: root)
+assert(reopened.chats[0].messages[1].scheduledAt == future)
+try reopened.deliverScheduledMessages(now: future.addingTimeInterval(-1))
+assert(reopened.chats[0].visibleMessages.count == 1)
+try reopened.deliverScheduledMessages(now: future)
+let delivered = reopened.chats[0].messages[1]
+assert(delivered.id == pending.id && delivered.date == future && !delivered.outgoing && !delivered.read)
+assert(delivered.scheduledAt == nil && delivered.version == 1)
+try reopened.deliverScheduledMessages(now: future.addingTimeInterval(100))
+assert(reopened.chats[0].messages[1] == delivered)
+try reopened.update { $0[0].messages.append(pending); $0[0].messages[2].id = UUID() }
+try reopened.update { $0[0].setBlocked(true) }
+assert(reopened.chats[0].blocked == true && reopened.chats[0].messages.count == 2)
+try reopened.deliverScheduledMessages(now: future.addingTimeInterval(100))
+assert(reopened.chats[0].visibleMessages.count == 2)
+try reopened.update { $0.removeAll() }
+try reopened.deliverScheduledMessages(now: future)
+assert(reopened.chats.isEmpty)
+// Catch up a persisted overdue message on reopening, without a running timer.
+let stale = try LocalDemoStore(directory: root)
+pending.id = UUID(); pending.scheduledAt = Date(timeIntervalSince1970: 1)
+chat.messages = [pending]
+try stale.update { $0 = [chat] }
+let caughtUp = try LocalDemoStore(directory: root)
+assert(caughtUp.chats[0].visibleMessages.count == 1)
+assert(caughtUp.chats[0].messages[0].date == Date(timeIntervalSince1970: 1))
+''')
+
+    def test_public_snapshot_preserves_identity_and_gift_roundtrip(self):
+        self.run_swift(r'''
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: root) }
+var chat = LocalDemoChat(); chat.messages = [LocalDemoMessage()]; chat.isContact = true; chat.blocked = true
+chat.wallpaperData = Data([1]); let before = chat
+var profile = LocalDemoChat(); profile.firstName = "Public"; profile.displayId = "123456789"; profile.premium = true
+let gift = LocalDemoGift(title: "Gift", slug: "Gift-1", data: Data([2]))
+profile.gifts = [gift]; chat.applyPublicProfile(profile)
+assert(chat.id == before.id && chat.createdAt == before.createdAt && chat.messages == before.messages)
+assert(chat.isContact == true && chat.blocked == true && chat.wallpaperData == before.wallpaperData)
+assert(chat.displayId == "123456789" && LocalDemoStore.peerValue(chat.id) == LocalDemoStore.peerValue(before.id))
+chat.addGift(LocalDemoGift(title: "Updated", slug: "Gift-1", data: Data([3])))
+assert(chat.gifts!.count == 1 && chat.gifts![0].title == "Updated")
+let store = try LocalDemoStore(directory: root); try store.update { $0 = [chat] }
+let restored = try LocalDemoStore(directory: root)
+assert(restored.chats == store.chats)
+''')
+
+    def test_public_input_validation(self):
+        self.run_swift(r'''
+assert(LocalProfileInput.username(" @person_1 ") == "person_1")
+assert(LocalProfileInput.username("https://t.me/person") == "person")
+assert(LocalProfileInput.username("t.me/person") == "person")
+for value in ["", "t.me/+invite", "https://evil.example/person", "https://t.me/person?x=1", "https://user@t.me/person", "../person", "pеrson", "https://t.me/person/", String(repeating: "a", count: 33)] { assert(LocalProfileInput.username(value) == nil, value) }
+assert(LocalProfileInput.giftSlug("https://t.me/nft/PlushPepe-123") == "PlushPepe-123")
+for value in ["http://t.me/nft/Gift-1", "https://t.me.evil/nft/Gift-1", "https://t.me/nft/Gift-1?x=1", "https://t.me:443/nft/Gift-1", "https://t.me/nft/../", "https://t.me/nft/Gift%2D1", "https://t.me/nft/"] { assert(LocalProfileInput.giftSlug(value) == nil, value) }
+''')
+
     def test_new_fields_reserved_media_and_notifications(self):
         self.run_swift(r'''
 let fm = FileManager.default

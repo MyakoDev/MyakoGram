@@ -36,11 +36,11 @@ public extension LocalDemoStore {
         var peers = SimpleDictionary<PeerId, Peer>(); peers[peer.id] = peer; peers[selfPeer.id] = selfPeer
         let recordIndices = Dictionary(uniqueKeysWithValues: chat.messages.enumerated().map { ($0.element.id, $0.offset) })
         var result: [Message] = []
-        for (index, record) in chat.messages.enumerated() {
+        for (index, record) in chat.visibleMessages.enumerated() {
             var attributes: [MessageAttribute] = []
             if let data = record.entityData, let value = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? TextEntitiesMessageAttribute { attributes.append(value) }
             if !record.reaction.isEmpty { attributes.append(ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [MessageReaction(value: .builtin(record.reaction), count: 1, chosenOrder: 0)], recentPeers: [], topPeers: [])) }
-            if let replyId = record.replyTo, let replyIndex = recordIndices[replyId] {
+            if let replyId = record.replyTo, let replyIndex = recordIndices[replyId], chat.messages[replyIndex].scheduledAt == nil {
                 let reply = chat.messages[replyIndex]
                 attributes.append(ReplyMessageAttribute(messageId: MessageId(peerId: peer.id, namespace: Namespaces.Message.Local, id: reply.localIndex ?? Int32(replyIndex + 1)), threadMessageId: nil, quote: nil, isQuote: false, innerSubject: nil))
             }

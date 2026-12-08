@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 
 public struct LocalDemoMessage: Codable, Equatable {
     public init() {}
@@ -21,7 +22,38 @@ public struct LocalDemoMessage: Codable, Equatable {
     public var inlineMediaData: [Data]?
     public var attachments: [String]?
     public var pinned: Bool?
+    public var scheduledAt: Date?
 }
+public struct LocalDemoGift: Codable, Equatable {
+    public var id = UUID()
+    public var title: String
+    public var slug: String?
+    public var data: Data
+    public init(title: String, slug: String?, data: Data) { self.title = title; self.slug = slug; self.data = data }
+}
+
+// Only display metadata is copied. UUID, messages and account routing stay untouched.
+public enum LocalProfileInput {
+    public static func username(_ input: String) -> String? {
+        var name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.hasPrefix("https://") || name.hasPrefix("http://") || name.hasPrefix("t.me/") {
+            if name.hasPrefix("t.me/") { name = "https://" + name }
+            guard let url = URLComponents(string: name), url.host?.lowercased() == "t.me", url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil else { return nil }
+            name = String(url.path.dropFirst())
+        } else if name.hasPrefix("@") { name.removeFirst() }
+        guard !name.isEmpty, name.count <= 32, name.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95 }) else { return nil }
+        return name
+    }
+    public static func giftSlug(_ input: String) -> String? {
+        guard let url = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme == "https", url.host?.lowercased() == "t.me", url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil else { return nil }
+        let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].isEmpty, parts[1] == "nft" else { return nil }
+        let slug = String(parts[2])
+        guard !slug.isEmpty, slug.count <= 128, slug.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 45 }) else { return nil }
+        return slug
+    }
+}
+
 public struct LocalDemoChat: Codable, Equatable {
     public init() {}
     public var id = UUID()
@@ -41,7 +73,28 @@ public struct LocalDemoChat: Codable, Equatable {
     public var profileColor: Int32?
     public var wallpaperData: Data?
     public var wallpaperImage: String?
+    public var isContact: Bool?
+    public var blocked: Bool?
+    public var gifts: [LocalDemoGift]?
     public var messages: [LocalDemoMessage] = []
+    public var visibleMessages: [LocalDemoMessage] { messages.filter { $0.scheduledAt == nil } }
+    public mutating func setBlocked(_ value: Bool) {
+        blocked = value
+        if value { messages.removeAll { $0.scheduledAt != nil && !$0.outgoing } }
+    }
+    public mutating func applyPublicProfile(_ source: LocalDemoChat) {
+        firstName = source.firstName; lastName = source.lastName; username = source.username
+        displayId = source.displayId; bio = source.bio; status = source.status; avatar = source.avatar
+        online = source.online; lastSeen = source.lastSeen; premium = source.premium; verified = source.verified
+        emojiStatusId = source.emojiStatusId; profileColor = source.profileColor
+        if let values = source.gifts { gifts = values }
+    }
+    public mutating func addGift(_ gift: LocalDemoGift) {
+        var values = gifts ?? []
+        if let slug = gift.slug, let index = values.firstIndex(where: { $0.slug == slug }) { values[index] = gift }
+        else if values.count < 200 { values.append(gift) }
+        gifts = values
+    }
     public var title: String { [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ") }
 }
 
@@ -63,6 +116,7 @@ public final class LocalDemoStore: NSObject {
     private var document: Document
     private let directory: URL
     private let fm = FileManager.default
+    private var deliveryTimer: DispatchSourceTimer?
     public var removedFile: ((String) -> Void)?
     public static func resourceNumber(_ token: String) -> Int64 {
         let hex = token.components(separatedBy: ".")[0].replacingOccurrences(of: "-", with: "")
@@ -90,10 +144,47 @@ public final class LocalDemoStore: NSObject {
             guard document.version == 1, document.chats.count <= 100,
                   Set(document.chats.map(\.id)).count == document.chats.count,
                   Set(document.chats.map { Self.peerValue($0.id) }).count == document.chats.count,
-                  document.chats.allSatisfy({ $0.messages.count <= 5000 && Set($0.messages.map(\.id)).count == $0.messages.count }) else { throw CocoaError(.fileReadCorruptFile) }
+                  document.chats.allSatisfy({ $0.messages.count <= 5000 && ($0.gifts?.count ?? 0) <= 200 && Set($0.messages.map(\.id)).count == $0.messages.count }) else { throw CocoaError(.fileReadCorruptFile) }
         } else { document = Document() }
         try Self.assignMessageIndices(&document)
         cleanup()
+        do { try deliverScheduledMessages(); scheduleDelivery() }
+        catch { scheduleDelivery(retry: true) }
+    }
+    deinit { deliveryTimer?.cancel() }
+
+    public func deliverScheduledMessages(now: Date = Date()) throws {
+        lock.lock(); defer { lock.unlock() }
+        guard document.chats.contains(where: { $0.messages.contains(where: { $0.scheduledAt.map { $0 <= now } ?? false }) }) else { return }
+        try update { chats in
+            for i in chats.indices {
+                if chats[i].blocked == true { chats[i].messages.removeAll { $0.scheduledAt != nil && !$0.outgoing } }
+                for j in chats[i].messages.indices {
+                    if let date = chats[i].messages[j].scheduledAt, date <= now {
+                        chats[i].messages[j].date = date
+                        chats[i].messages[j].scheduledAt = nil
+                        chats[i].messages[j].version = (chats[i].messages[j].version ?? 0) &+ 1
+                    }
+                }
+            }
+        }
+    }
+    private func scheduleDelivery(retry: Bool = false) {
+        // Main-queue timer resumes after suspension; no background execution promise.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.deliveryTimer?.cancel(); self.deliveryTimer = nil
+            guard let next = self.chats.flatMap({ $0.messages }).compactMap(\.scheduledAt).min() else { return }
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + max(retry ? 5 : 0.05, min(60, next.timeIntervalSinceNow)))
+            timer.setEventHandler { [weak self] in
+                guard let self else { return }
+                do { try self.deliverScheduledMessages(); self.scheduleDelivery() }
+                catch { self.scheduleDelivery(retry: true) }
+            }
+            self.deliveryTimer = timer
+            timer.resume()
+        }
     }
     private static func assignMessageIndices(_ document: inout Document) throws {
         for i in document.chats.indices {
@@ -134,7 +225,7 @@ public final class LocalDemoStore: NSObject {
         lock.lock(); defer { lock.unlock() }
         var next = document
         change(&next.chats)
-        guard next.chats.count <= 100, next.chats.allSatisfy({ $0.messages.count <= 5000 }) else { throw CocoaError(.fileWriteOutOfSpace) }
+        guard next.chats.count <= 100, next.chats.allSatisfy({ $0.messages.count <= 5000 && ($0.gifts?.count ?? 0) <= 200 && $0.messages.allSatisfy({ $0.scheduledAt?.timeIntervalSince1970.isFinite ?? true }) }) else { throw CocoaError(.fileWriteOutOfSpace) }
         guard Set(next.chats.map(\.id)).count == next.chats.count,
               Set(next.chats.map { Self.peerValue($0.id) }).count == next.chats.count,
               next.chats.allSatisfy({ Set($0.messages.map(\.id)).count == $0.messages.count }) else { throw CocoaError(.fileWriteInvalidFileName) }
@@ -148,6 +239,7 @@ public final class LocalDemoStore: NSObject {
         #endif
         document = next
         cleanup()
+        scheduleDelivery()
         NotificationCenter.default.post(name: Self.changed, object: self)
     }
     public func cleanup() {

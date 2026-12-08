@@ -1885,7 +1885,8 @@ extension ChatControllerImpl {
                         var peers = SimpleDictionary<PeerId, Peer>(); peers[peer.id] = peer
                         self.state.renderedPeer = RenderedPeer(peerId: peer.id, peers: peers, associatedMedia: [:])
                         self.state.infoAvatar = .peer(peer: EnginePeer(peer), imageOverride: nil, contextActionIsEnabled: false, accessibilityLabel: nil)
-                        let titlePeer = ChatTitleContent.PeerData(peerId: peer.id, peer: peer, isContact: false, isSavedMessages: false, notificationSettings: nil, peerPresences: [peer.id: local.titlePresence], cachedData: nil)
+                        self.state.peerIsBlocked = local.chat?.blocked == true
+                        let titlePeer = ChatTitleContent.PeerData(peerId: peer.id, peer: peer, isContact: local.chat?.isContact == true, isSavedMessages: false, notificationSettings: nil, peerPresences: [peer.id: local.titlePresence], cachedData: nil)
                         self.state.chatTitleContent = .peer(peerView: titlePeer, customTitle: nil, customSubtitle: local.customTitleSubtitle, onlineMemberCount: (total: nil, recent: nil), isScheduledMessages: false, isMuted: nil, customMessageCount: nil, isEnabled: true)
                     }
 

@@ -30,7 +30,7 @@ jobs:
           import subprocess
           # Last successful IPA before the local profile changes.
           baseline = "960306a2bed18adec75afec356959901ec584482"
-          paths = subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=AM", baseline, "HEAD", "--", "submodules/ChatListUI", "submodules/PeerInfoAvatarListNode", "submodules/TelegramUI", "submodules/TelegramCore", "submodules/AuthorizationUI", "submodules/SettingsUI", "submodules/Display"], text=True).splitlines()
+          paths = subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=AM", baseline, "HEAD", "--", "submodules/AccountContext", "submodules/ChatListUI", "submodules/PeerInfoAvatarListNode", "submodules/TelegramUI", "submodules/TelegramCore", "submodules/AuthorizationUI", "submodules/SettingsUI", "submodules/Display"], text=True).splitlines()
           files = [path for path in paths if path.endswith(".swift") and Path(path).is_file()]
           if not files:
               raise SystemExit("No local chat Swift sources found")

@@ -370,7 +370,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     break
                 }
                 if case let .customChatContents(contents) = item.associatedData.subject {
-                    if case .hashTagSearch = contents.kind {
+                    if contents.kind == .localChat {
+                        displayStatus = true
+                    } else if case .hashTagSearch = contents.kind {
                         displayStatus = true
                     } else {
                         displayStatus = false

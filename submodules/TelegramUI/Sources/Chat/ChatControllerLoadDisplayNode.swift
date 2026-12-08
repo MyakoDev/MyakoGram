@@ -1107,7 +1107,7 @@ extension ChatControllerImpl {
             } else if case let .customChatContents(customChatContents) = strongSelf.subject {
                 switch customChatContents.kind {
                 case .localChat:
-                    customChatContents.enqueueMessages(messages: strongSelf.transformEnqueueMessages(messages, silentPosting: false))
+                    customChatContents.enqueueMessages(messages: strongSelf.transformEnqueueMessages(messages, silentPosting: false, scheduleTime: scheduleTime))
                     strongSelf.chatDisplayNode.historyNode.scrollToEndOfHistory()
                 case .hashTagSearch:
                     break

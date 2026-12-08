@@ -1229,6 +1229,7 @@ public protocol ChatCustomContentsProtocol: AnyObject {
 }
 
 public protocol ChatLocalContentsProtocol: ChatCustomContentsProtocol {
+    var scheduleIncomingMessage: (() -> Void)? { get set }
     var sendingOutgoing: Bool { get set }
     var localPeer: TelegramUser { get }
     var localStatusText: String { get }

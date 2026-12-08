@@ -3289,11 +3289,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             else {
                 button = HighlightableButtonNode(); self.localIncomingButton = button
                 button.addTarget(self, action: #selector(self.localIncomingButtonPressed), forControlEvents: .touchUpInside)
+                button.view.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(self.localIncomingButtonHeld(_:))))
                 self.glassBackgroundContainer.contentView.addSubview(button.view)
             }
             button.setImage(PresentationResourcesChat.chatInputPanelSendIconImage(interfaceState.theme), for: [])
             button.transform = CATransform3DMakeRotation(.pi, 0.0, 0.0, 1.0)
             button.accessibilityLabel = interfaceState.strings.baseLanguageCode.hasPrefix("ru") ? "Создать входящее сообщение" : "Create Incoming Message"
+            button.view.accessibilityHint = interfaceState.strings.baseLanguageCode.hasPrefix("ru") ? "Удерживайте для таймера" : "Hold to set a timer"
             transition.updateFrame(node: button, frame: CGRect(x: sendActionButtonsFrame.minX, y: sendActionButtonsFrame.minY, width: 40.0, height: sendActionButtonsFrame.height))
             transition.updateAlpha(node: button, alpha: sendActionsScale > 0.5 ? 1.0 : 0.0)
             button.isUserInteractionEnabled = sendActionsScale > 0.5
@@ -5398,6 +5400,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     @objc func sendButtonPressed() {
         if let state = self.presentationInterfaceState, case let .customChatContents(contents) = state.subject, let local = contents as? ChatLocalContentsProtocol { local.sendingOutgoing = true }
         self.performLocalOrNativeSend()
+    }
+
+    @objc private func localIncomingButtonHeld(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let state = self.presentationInterfaceState, state.interfaceState.editMessage == nil,
+              case let .customChatContents(contents) = state.subject, let local = contents as? ChatLocalContentsProtocol else { return }
+        local.scheduleIncomingMessage?()
     }
 
     @objc private func localIncomingButtonPressed() {

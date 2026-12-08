@@ -16,6 +16,7 @@ final class LocalChatContents: ChatLocalContentsProtocol {
     let id: UUID
     let kind: ChatCustomContentsKind = .localChat
     var sendingOutgoing = true
+    var scheduleIncomingMessage: (() -> Void)?
     var openProfile: (() -> Void)?
     var reportError: (() -> Void)?
     var onDispose: (() -> Void)?
@@ -68,9 +69,11 @@ final class LocalChatContents: ChatLocalContentsProtocol {
             return (MessageHistoryView(tag: nil, namespaces: .just([Namespaces.Message.Local]), entries: entries, holeEarlier: false, holeLater: false, isLoading: false), update)
         }
     }
-    func update(_ body: (inout LocalDemoChat) -> Void) {
-        do { try store.update { chats in if let index = chats.firstIndex(where: { $0.id == id }) { body(&chats[index]) } } }
-        catch { reportError?() }
+    @discardableResult
+    func update(_ body: (inout LocalDemoChat) -> Void) -> Bool {
+        guard chat != nil else { return false }
+        do { try store.update { chats in if let index = chats.firstIndex(where: { $0.id == id }) { body(&chats[index]) } }; return true }
+        catch { reportError?(); return false }
     }
     func updateMessage(_ messageId: MessageId, _ body: (inout LocalDemoMessage) -> Void) {
         guard messageId.peerId == localDemoPeerId(id), messageId.namespace == Namespaces.Message.Local else { return }
@@ -80,15 +83,20 @@ final class LocalChatContents: ChatLocalContentsProtocol {
         }
     }
     func enqueueMessages(messages: [EnqueueMessage]) {
+        guard chat?.blocked != true else { return }
         let outgoing = sendingOutgoing
         for message in messages {
             guard case let .message(text, attributes, inlineStickers, mediaReference, _, replyTo, _, _, _, _) = message else { continue }
             var record = LocalDemoMessage(); record.text = text; record.outgoing = outgoing
+            if !outgoing, let schedule = attributes.compactMap({ $0 as? OutgoingScheduleInfoMessageAttribute }).first {
+                record.scheduledAt = Date(timeIntervalSince1970: TimeInterval(schedule.scheduleTime))
+                record.date = record.scheduledAt!; record.read = false
+            }
             if let entities = attributes.first(where: { $0 is TextEntitiesMessageAttribute }) { record.entityData = Self.encode(entities) }
             if let reply = replyTo, let original = chat?.messages.first(where: { $0.localIndex == reply.messageId.id }) { record.replyTo = original.id }
             let append: (LocalDemoMessage) -> Void = { [weak self] value in
                 self?.update { chat in
-                    chat.messages.append(value)
+                    if chat.blocked != true { chat.messages.append(value) }
                 }
                 if let self { self.reservedFiles.subtract(value.attachments ?? []); self.store.releaseFiles(value.attachments ?? []) }
             }
@@ -239,6 +247,7 @@ func localChatController(context: AccountContext, store: LocalDemoStore, id: UUI
     }
     contents.observe((contents.profileUpdates |> deliverOnMainQueue).start(next: { _ in updateAppearance() }))
     contents.observe((controller.ready.get() |> filter { $0 } |> take(1) |> deliverOnMainQueue).start(next: { _ in updateAppearance() }))
+    contents.scheduleIncomingMessage = { [weak controller] in if let controller { localChatIncomingTimer(controller) } }
     contents.openProfile = { [weak controller, weak contents] in if let contents { controller?.push(localChatProfileController(context: context, contents: contents)) } }
     contents.reportError = { [weak controller] in
         let data = context.sharedContext.currentPresentationData.with { $0 }

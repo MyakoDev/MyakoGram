@@ -11,7 +11,7 @@ import PeerInfoPaneNode
 
 // Supplies the native Telegram profile with device-only data and device-only actions.
 public final class LocalPeerInfoProfile {
-    public enum Action { case edit, delete }
+    public enum Action { case edit, delete, contact, block, addGift, gift(UUID) }
     let store: LocalDemoStore
     let id: UUID
     let action: (ViewController, Action) -> Void
@@ -43,12 +43,12 @@ public final class LocalPeerInfoProfile {
                 peer: peer,
                 chatPeer: peer,
                 savedMessagesPeer: nil,
-                cachedData: CachedUserData().withUpdatedAbout(chat.bio),
+                cachedData: CachedUserData().withUpdatedAbout(chat.bio).withUpdatedIsBlocked(chat.blocked == true),
                 status: PeerInfoStatusData(text: text, isActivity: chat.online == true, key: nil),
                 peerNotificationSettings: nil,
                 threadNotificationSettings: nil,
                 globalNotificationSettings: nil,
-                isContact: false,
+                isContact: chat.isContact == true,
                 availablePanes: [],
                 groupsInCommon: nil,
                 linkedDiscussionPeer: nil,
