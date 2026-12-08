@@ -337,6 +337,35 @@ assert(caughtUp.chats[0].visibleMessages.count == 1)
 assert(caughtUp.chats[0].messages[0].date == Date(timeIntervalSince1970: 1))
 ''')
 
+    def test_main_queue_timer_delivers_without_manual_flush(self):
+        self.run_swift(r'''
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: root) }
+let store = try LocalDemoStore(directory: root)
+var chat = LocalDemoChat(); chat.firstName = "Automatic"
+var pending = LocalDemoMessage(); pending.text = "Automatic reply"; pending.outgoing = false; pending.read = false
+let date = Date().addingTimeInterval(0.15); pending.scheduledAt = date; pending.date = date
+chat.messages = [pending]
+try store.update { $0 = [chat] }
+var delivered = 0
+let observer = NotificationCenter.default.addObserver(forName: LocalDemoStore.changed, object: store, queue: nil) { _ in
+    if store.chats[0].visibleMessages.count == 1 { delivered += 1 }
+}
+defer { NotificationCenter.default.removeObserver(observer) }
+let deadline = Date().addingTimeInterval(5)
+while store.chats[0].visibleMessages.isEmpty && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+assert(store.chats[0].visibleMessages.count == 1, "Dispatch timer never delivered")
+assert(store.chats[0].visibleMessages[0].date == date && delivered == 1)
+RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+assert(delivered == 1)
+// Cancel a future reply before its deadline; it must never reappear.
+var cancelled = LocalDemoMessage(); cancelled.outgoing = false; cancelled.scheduledAt = Date().addingTimeInterval(0.1)
+try store.update { $0[0].messages.append(cancelled) }
+try store.update { $0[0].messages.removeAll { $0.scheduledAt != nil } }
+RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+assert(store.chats[0].messages.count == 1)
+''')
+
     def test_public_snapshot_preserves_identity_and_gift_roundtrip(self):
         self.run_swift(r'''
 let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
