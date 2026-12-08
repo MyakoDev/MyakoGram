@@ -17,6 +17,8 @@ final class LocalChatProfileImport {
     private let context: AccountContext
     private let disposables = DisposableSet()
     private var giftsContext: ProfileGiftsContext?
+    private var collectionsContext: ProfileGiftsCollectionsContext?
+    private var collectionsDone = false
     private var completion: ((LocalDemoChat?, URL?, Bool, Bool) -> Void)?
     private var profile: LocalDemoChat?
     private var avatar: URL?
@@ -26,10 +28,10 @@ final class LocalChatProfileImport {
     init(context: AccountContext) { self.context = context }
     deinit { disposables.dispose() }
     private func finish(force: Bool = false) {
-        guard force || (avatarDone && giftsDone), let completion else { return }
+        guard force || (avatarDone && giftsDone && collectionsDone), let completion else { return }
         self.completion = nil
         disposables.dispose()
-        giftsContext = nil
+        giftsContext = nil; collectionsContext = nil
         completion(profile, avatar, partial || force, avatarDone)
     }
     func start(username: String, completion: @escaping (LocalDemoChat?, URL?, Bool, Bool) -> Void) {
@@ -53,6 +55,7 @@ final class LocalChatProfileImport {
             chat.firstName = user.firstName ?? ""; chat.lastName = user.lastName ?? ""
             chat.username = user.username ?? ""; chat.displayId = String(user.id.id._internalGetInt64Value())
             chat.bio = (view.cachedData as? CachedUserData)?.about ?? ""
+            chat.birthdayData = (view.cachedData as? CachedUserData)?.birthday.flatMap { try? JSONEncoder().encode($0) }
             chat.premium = user.flags.contains(.isPremium); chat.verified = user.flags.contains(.isVerified)
             chat.emojiStatusId = user.emojiStatus?.fileId; chat.profileColor = user.profileColor?.rawValue
             if let presence = view.peerPresences[user.id] as? TelegramUserPresence, case let .present(until) = presence.status {
@@ -76,9 +79,23 @@ final class LocalChatProfileImport {
     private func loadGifts(_ peerId: PeerId) {
         let source = ProfileGiftsContext(account: context.account, peerId: peerId, limit: 100)
         giftsContext = source
+        let collections = ProfileGiftsCollectionsContext(account: context.account, peerId: peerId, allGiftsContext: source)
+        collectionsContext = collections
+        disposables.add((collections.state |> filter { !$0.isLoading } |> take(1) |> deliverOnMainQueue).start(next: { [weak self] state in
+            guard let self, self.completion != nil else { return }
+            self.profile?.giftCollections = state.collections.map { LocalDemoGiftCollection(id: $0.id, title: $0.title) }
+            self.collectionsDone = true; self.finish()
+        }))
         disposables.add((source.state |> deliverOnMainQueue).start(next: { [weak self, weak source] state in
             guard let self, self.completion != nil, case let .ready(more, _) = state.dataState else { return }
-            self.profile?.gifts = Array(state.gifts.filter { $0.savedToProfile }.prefix(200)).compactMap { localChatGift($0.gift) }
+            self.profile?.gifts = Array(state.gifts.filter { $0.savedToProfile }.prefix(200)).compactMap { value in
+                guard var gift = localChatGift(value.gift) else { return nil }
+                gift.profileData = try? JSONEncoder().encode(value)
+                if !value.nameHidden, let sender = value.fromPeer {
+                    let encoder = PostboxEncoder(); encoder.encodeRootObject(sender._asPeer()); gift.senderData = encoder.makeData()
+                }
+                return gift
+            }
             if more && state.gifts.count < 200 { source?.loadMore(); return }
             self.partial = more; self.giftsDone = true; self.finish()
         }))

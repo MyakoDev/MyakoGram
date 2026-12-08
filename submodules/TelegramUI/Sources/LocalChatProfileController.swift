@@ -59,7 +59,11 @@ private enum LocalProfileEntry: ItemListNodeEntry {
     }
 }
 
-func localChatCreateController(context: AccountContext, completed: @escaping (LocalDemoStore, UUID) -> Void) -> ViewController {
+func localChatCreateController(context: AccountContext, consent: LocalChatCreationConsent, completed: @escaping (LocalDemoStore, UUID) -> Void) -> ViewController {
+    guard consent.consume() else {
+        let data = context.sharedContext.currentPresentationData.with { $0 }
+        return textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Перед созданием переписки необходимо подтвердить условия использования." : "Please confirm the terms before creating a conversation.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})])
+    }
     do { return localProfileEditor(context: context, store: try localChatStore(context), chat: LocalDemoChat(), create: true, completed: completed) }
     catch { let data = context.sharedContext.currentPresentationData.with { $0 }; return textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Не удалось открыть хранилище" : "Could not open storage", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]) }
 }
@@ -193,6 +197,21 @@ func localChatProfileController(context: AccountContext, contents: LocalChatCont
                 let _ = (controller?.navigationController as? NavigationController)?.popViewController(animated: true)
             })
             controller.push(editor)
+        case .mute:
+            contents.update { $0.muted = $0.muted != true }
+        case .call:
+            let data = context.sharedContext.currentPresentationData.with { $0 }
+            controller.present(textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Звонки для созданной переписки недоступны." : "Calls are unavailable for this conversation.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root))
+        case .search, .openMessage:
+            let screen = localChatController(context: context, store: contents.store, id: contents.id)
+            if let screen = screen as? ChatControllerImpl, let target = screen.localChatContents {
+                target.observe((screen.ready.get() |> filter { $0 } |> take(1) |> deliverOnMainQueue).start(next: { [weak screen] _ in
+                    guard let screen else { return }
+                    if case let .openMessage(index) = action, let message = contents.renderedMessages(chat).first(where: { $0.id.id == index }) { screen.navigateToMessage(from: nil, to: .index(message.index), forceInCurrentChat: true) }
+                    else { screen.beginMessageSearch("") }
+                }))
+            }
+            controller.push(screen)
         case .contact:
             contents.update { $0.isContact = $0.isContact != true }
         case .block:

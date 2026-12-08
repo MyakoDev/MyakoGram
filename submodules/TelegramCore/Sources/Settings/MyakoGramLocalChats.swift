@@ -28,6 +28,8 @@ public struct LocalDemoGift: Codable, Equatable {
     public var id = UUID()
     public var title: String
     public var slug: String?
+    public var profileData: Data?
+    public var senderData: Data?
     public var data: Data
     public init(title: String, slug: String?, data: Data) { self.title = title; self.slug = slug; self.data = data }
 }
@@ -54,6 +56,11 @@ public enum LocalProfileInput {
     }
 }
 
+public struct LocalDemoGiftCollection: Codable, Equatable {
+    public var id: Int32
+    public var title: String
+    public init(id: Int32, title: String) { self.id = id; self.title = title }
+}
 public struct LocalDemoChat: Codable, Equatable {
     public init() {}
     public var id = UUID()
@@ -76,6 +83,9 @@ public struct LocalDemoChat: Codable, Equatable {
     public var isContact: Bool?
     public var blocked: Bool?
     public var gifts: [LocalDemoGift]?
+    public var giftCollections: [LocalDemoGiftCollection]?
+    public var birthdayData: Data?
+    public var muted: Bool?
     public var messages: [LocalDemoMessage] = []
     public var visibleMessages: [LocalDemoMessage] { messages.filter { $0.scheduledAt == nil } }
     public mutating func setBlocked(_ value: Bool) {
@@ -87,7 +97,9 @@ public struct LocalDemoChat: Codable, Equatable {
         displayId = source.displayId; bio = source.bio; status = source.status; avatar = source.avatar
         online = source.online; lastSeen = source.lastSeen; premium = source.premium; verified = source.verified
         emojiStatusId = source.emojiStatusId; profileColor = source.profileColor
+        birthdayData = source.birthdayData
         if let values = source.gifts { gifts = values }
+        if let values = source.giftCollections { giftCollections = values }
     }
     public mutating func addGift(_ gift: LocalDemoGift) {
         var values = gifts ?? []

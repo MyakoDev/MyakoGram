@@ -119,7 +119,7 @@ assert(localAccessoryPanelMessage(state: ChatPresentationInterfaceState(subject:
         # expression come from production sources; no UIKit/Bazel is needed.
         provider = "public enum PeerInfoPaneKey: Int32 { case media }\n" + status
         imports = "\n".join(line for line in source.splitlines() if line in ("import Foundation", "import PeerInfoPaneNode"))
-        client = imports + "\nstruct Chat { let online: Bool? }\nlet chat = Chat(online: true)\nlet text = \"Local Chat\"\nlet status = " + call + "\n"
+        client = imports + "\nstruct Chat { let online: Bool? }\nlet chat = Chat(online: true)\nlet text = \"Local Chat\"\nlet isActivity = true\nlet status = " + call + "\n"
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             module = directory / "PeerInfoPaneNode.swift"
@@ -395,6 +395,34 @@ assert(LocalProfileInput.giftSlug("https://t.me/nft/PlushPepe-123") == "PlushPep
 for value in ["http://t.me/nft/Gift-1", "https://t.me.evil/nft/Gift-1", "https://t.me/nft/Gift-1?x=1", "https://t.me:443/nft/Gift-1", "https://t.me/nft/../", "https://t.me/nft/Gift%2D1", "https://t.me/nft/"] { assert(LocalProfileInput.giftSlug(value) == nil, value) }
 ''')
 
+    def test_complete_local_search_state_has_no_cloud_page(self):
+        source = (ROOT / "submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift").read_text(encoding="utf-8")
+        fixture = "struct Message: Equatable { let id: Int; let index: Int }\ntypealias PeerId = Int\ntypealias CombinedPeerReadState = Int\ntypealias MessageId = Int\ntypealias MessageHistoryThreadData = Int\n"
+        fixture += swift_fragment(source, "private struct SearchMessagesPeerState") + "\n"
+        fixture += swift_fragment(source, "public struct SearchMessagesState") + "\n"
+        # Public signature requires a public Message in this isolated module.
+        fixture = fixture.replace("struct Message: Equatable", "public struct Message: Equatable")
+        fixture += "let state = SearchMessagesState.local(messages: [Message(id: 1, index: 1), Message(id: 2, index: 2)])\nassert(state.main.completed && state.main.totalCount == 2 && state.main.nextRate == nil && state.additional == nil)\nassert(state.main.messages.map { $0.id } == [1, 2])\n"
+        self.run_swift(fixture)
+
+    def test_profile_display_metadata_survives_reload_and_import(self):
+        self.run_swift(r'''
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: root) }
+let store = try LocalDemoStore(directory: root)
+var chat = LocalDemoChat(); chat.firstName = "Profile"; chat.muted = true
+chat.birthdayData = Data([1, 2]); chat.giftCollections = [LocalDemoGiftCollection(id: 7, title: "Hearts")]
+var gift = LocalDemoGift(title: "Heart", slug: nil, data: Data([3])); gift.profileData = Data([4]); gift.senderData = Data([5])
+chat.gifts = [gift]
+try store.update { $0 = [chat] }
+let restored = try LocalDemoStore(directory: root)
+assert(restored.chats[0] == store.chats[0])
+assert(restored.chats[0].gifts![0].senderData == Data([5]))
+var snapshot = LocalDemoChat(); snapshot.birthdayData = Data([9]); snapshot.giftCollections = []
+let id = chat.id; chat.applyPublicProfile(snapshot)
+assert(chat.id == id && chat.muted == true && chat.birthdayData == Data([9]) && chat.giftCollections!.isEmpty)
+''')
+
     def test_new_fields_reserved_media_and_notifications(self):
         self.run_swift(r'''
 let fm = FileManager.default
@@ -439,6 +467,13 @@ class LocalDemoEditorTypes(unittest.TestCase):
         result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk,
                                  str(ROOT / "submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift"), str(ROOT / "submodules/TelegramUI/Sources/LocalChatAssetPicker.swift"), str(ROOT / "submodules/Display/Source/MyakoGramAppBadge.swift")], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        pane = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoPaneNode.swift").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "MediaButton.swift"
+            source.write_text("import UIKit\n" + swift_fragment(pane, "private final class LocalProfileMediaButton"), encoding="utf-8")
+            result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk, str(source)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 
 if __name__ == "__main__":

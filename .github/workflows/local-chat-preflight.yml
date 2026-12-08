@@ -15,7 +15,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           submodules: false
-          fetch-depth: 16
+          fetch-depth: 32
           persist-credentials: false
 
       - name: Select Xcode
@@ -28,8 +28,8 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import subprocess
-          # Last successful IPA before the local profile changes.
-          baseline = "960306a2bed18adec75afec356959901ec584482"
+          # Last successful IPA before this profile/consent update.
+          baseline = "df964ead98f1dc2ad9e75cbda54edd39dd8d1b28"
           paths = subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=AM", baseline, "HEAD", "--", "submodules/AccountContext", "submodules/ChatListUI", "submodules/PeerInfoAvatarListNode", "submodules/TelegramUI", "submodules/TelegramCore", "submodules/AuthorizationUI", "submodules/SettingsUI", "submodules/Display"], text=True).splitlines()
           files = [path for path in paths if path.endswith(".swift") and Path(path).is_file()]
           if not files:
@@ -42,4 +42,5 @@ jobs:
       - name: Typecheck status module boundary and iPhone editor APIs
         run: |
           python3 .github/scripts/test_local_demo_chats.py -v
+          python3 .github/scripts/test_local_chat_consent.py -v
           python3 .github/scripts/test_proxy_bootstrap.py -v

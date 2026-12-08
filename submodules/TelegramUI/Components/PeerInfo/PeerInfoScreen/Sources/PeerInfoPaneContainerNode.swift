@@ -454,6 +454,9 @@ private final class PeerInfoPendingPane {
         
         var captureProtected = peerInfoIsCopyProtected(data: data)
         let paneNode: PeerInfoPaneNode
+        if let local = data.localProfile {
+            paneNode = LocalPeerInfoPaneNode(context: context, profile: local, key: key, didScroll: paneDidScroll)
+        } else {
         switch key {
         case .gifts:
             var canManage = false
@@ -563,6 +566,7 @@ private final class PeerInfoPendingPane {
             paneNode = PeerInfoChatPaneNode(context: context, chatLocation: .replyThread(message: ChatReplyThreadMessage(peerId: context.account.peerId, threadId: peerId.toInt64(), channelMessageId: nil, isChannelPost: false, isForumPost: false, isMonoforumPost: false, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false)), tag: nil, navigationController: chatControllerInteraction.navigationController)
         case .polls:
             paneNode = PeerInfoChatPaneNode(context: context, chatLocation: .peer(id: peerId), tag: .polls, navigationController: chatControllerInteraction.navigationController)
+        }
         }
         paneNode.externalDataUpdated = externalDataUpdated
         paneNode.parentController = parentController
@@ -1310,10 +1314,11 @@ final class PeerInfoPaneContainerNode: ASDisplayNode, ASGestureRecognizerDelegat
                         if let gifts = data?.profileGiftsContext?.currentState?.gifts.prefix(3) {
                             icons = Array(gifts)
                         }
+                        if let local = data?.localProfile { icons = Array((local.chat?.gifts ?? []).prefix(3).compactMap { local.giftSnapshot($0) }) }
                         content = .custom(AnyComponent(
                             GiftsTabItemComponent(context: self.context, icons: icons, title: presentationData.strings.PeerInfo_PaneGifts, theme: presentationData.theme)
                         ))
-                        canReorder = true
+                        canReorder = data?.localProfile == nil
                     case .polls:
                         content = .title(HorizontalTabsComponent.Tab.Title(text: presentationData.strings.PeerInfo_PanePolls, entities: [], enableAnimations: false))
                     }

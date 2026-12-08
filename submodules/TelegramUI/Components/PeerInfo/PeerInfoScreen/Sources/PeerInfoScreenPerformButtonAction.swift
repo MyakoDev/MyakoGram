@@ -19,9 +19,12 @@ extension PeerInfoScreenNode {
         guard let controller = self.controller else {
             return
         }
-        if controller.localProfile != nil {
+        if let local = controller.localProfile {
             switch key {
             case .message: controller.dismiss()
+            case .call, .videoCall: local.action(controller, .call)
+            case .mute: local.action(controller, .mute)
+            case .search: local.action(controller, .search)
             case .more:
                 if let source = buttonNode?.referenceNode.view { self.displayLocalProfileMenu(sourceView: source, gesture: gesture) }
             default: break

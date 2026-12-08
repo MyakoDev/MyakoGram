@@ -74,6 +74,10 @@ public struct SearchMessagesResult: Equatable {
 }
 
 public struct SearchMessagesState: Equatable {
+    // Complete device-only results; cannot be used to load a cloud page.
+    public static func local(messages: [Message]) -> SearchMessagesState {
+        return SearchMessagesState(main: SearchMessagesPeerState(messages: messages, readStates: [:], threadInfo: [:], totalCount: Int32(messages.count), completed: true, nextRate: nil), additional: nil)
+    }
     fileprivate let main: SearchMessagesPeerState
     fileprivate let additional: SearchMessagesPeerState?
 }

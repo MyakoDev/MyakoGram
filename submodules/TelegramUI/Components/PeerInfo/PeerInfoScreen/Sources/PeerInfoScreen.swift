@@ -1602,6 +1602,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 switch key {
                 case .back: controller.dismiss()
                 case .edit: local.action(controller, .edit)
+                case .sort: (strongSelf.paneContainerNode.currentPane?.node as? LocalPeerInfoPaneNode)?.displaySortMenu()
                 case .more:
                     if let source { strongSelf.displayLocalProfileMenu(sourceView: source.view, gesture: gesture) }
                 default: break

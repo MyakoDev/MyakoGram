@@ -235,26 +235,22 @@ public class ComposeControllerImpl: ViewController, ComposeController {
         
         self.contactsNode.openCreateLocalChat = { [weak self] in
             guard let self else { return }
-            let strings = self.presentationData.strings
-            let ru = strings.baseLanguageCode.hasPrefix("ru")
-            self.present(textAlertController(context: self.context, title: ru ? "Перед созданием переписки" : "Before Creating a Chat", text: ru ? "Подтверждаю, что создаю вымышленную переписку только для шутки, макета или личного тестирования. Не буду выдавать её за подлинную и использовать для обмана, мошенничества, травли или причинения вреда." : "I confirm that this fictional conversation is for jokes, mockups or personal testing only. I will not present it as authentic or use it for deception, fraud, harassment or harm.", actions: [
-                TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
-                TextAlertAction(type: .defaultAction, title: ru ? "Согласен, продолжить" : "Agree and Continue", action: { [weak self] in
+            requestLocalChatCreationConsent(context: self.context, from: self, approved: { [weak self] consent in
+                guard let self else { return }
+                weak var createdScreen: ViewController?
+                let creator = localChatCreateController(context: self.context, consent: consent, completed: { [weak self] store, id in
                     guard let self else { return }
-                    weak var createdScreen: ViewController?
-                    let creator = localChatCreateController(context: self.context, completed: { [weak self] store, id in
-                        guard let self else { return }
-                        let controller = localChatController(context: self.context, store: store, id: id)
-                        if let navigation = self.navigationController as? NavigationController {
-                            var controllers = navigation.viewControllers.filter { $0 !== self && $0 !== createdScreen }
-                            controllers.append(controller); navigation.setViewControllers(controllers, animated: true)
-                        }
-                    })
-                    createdScreen = creator
-                    (self.navigationController as? NavigationController)?.pushViewController(creator)
+                    let controller = localChatController(context: self.context, store: store, id: id)
+                    if let navigation = self.navigationController as? NavigationController {
+                        var controllers = navigation.viewControllers.filter { $0 !== self && $0 !== createdScreen }
+                        controllers.append(controller); navigation.setViewControllers(controllers, animated: true)
+                    }
                 })
-            ]), in: .window(.root))
+                createdScreen = creator
+                (self.navigationController as? NavigationController)?.pushViewController(creator)
+            })
         }
+
         self.contactsNode.openCreateNewChannel = { [weak self] in
             if let strongSelf = self {
                 let presentationData = strongSelf.context.sharedContext.currentPresentationData.with { $0 }

@@ -8,10 +8,11 @@ import AccountContext
 import TelegramPresentationData
 import ContextUI
 import PeerInfoPaneNode
+import TelegramStringFormatting
 
 // Supplies the native Telegram profile with device-only data and device-only actions.
 public final class LocalPeerInfoProfile {
-    public enum Action { case edit, delete, contact, block, addGift, gift(UUID) }
+    public enum Action { case edit, delete, contact, block, addGift, mute, search, call, openMessage(Int32), gift(UUID) }
     let store: LocalDemoStore
     let id: UUID
     let action: (ViewController, Action) -> Void
@@ -23,33 +24,41 @@ public final class LocalPeerInfoProfile {
         self.action = action
     }
 
+    func giftSender(_ gift: LocalDemoGift) -> EnginePeer? {
+        guard let data = gift.senderData, let peer = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? Peer else { return nil }
+        return EnginePeer(peer)
+    }
+    func giftSnapshot(_ gift: LocalDemoGift) -> ProfileGiftsContext.State.StarGift? {
+        if let data = gift.profileData, let snapshot = try? JSONDecoder().decode(ProfileGiftsContext.State.StarGift.self, from: data) { return snapshot }
+        guard let value = try? JSONDecoder().decode(StarGift.self, from: gift.data) else { return nil }
+        return ProfileGiftsContext.State.StarGift(gift: value, reference: nil, fromPeer: nil, date: 0, text: nil, entities: nil, nameHidden: true, savedToProfile: true, pinnedToTop: false, convertStars: nil, canUpgrade: false, canExportDate: nil, upgradeStars: nil, transferStars: nil, canTransferDate: nil, canResaleDate: nil, collectionIds: nil, prepaidUpgradeHash: nil, upgradeSeparate: false, dropOriginalDetailsStars: nil, number: nil, isRefunded: false, canCraftAt: nil)
+    }
+
     func screenData(context: AccountContext) -> Signal<PeerInfoScreenData, NoError> {
         return combineLatest(context.sharedContext.presentationData, store.updates)
         |> map { [self] presentationData, chats -> PeerInfoScreenData in
             var chat = chats.first { $0.id == self.id } ?? LocalDemoChat()
             chat.id = self.id
             let peer = self.store.localPeer(chat)
-            let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
-            let status: String
-            if chat.online == true {
-                status = ru ? "в сети" : "online"
-            } else if let lastSeen = chat.lastSeen {
-                status = DateFormatter.localizedString(from: lastSeen, dateStyle: .short, timeStyle: .short)
-            } else {
-                status = chat.status
-            }
-            let text = status
-            return PeerInfoScreenData(
+            let presence: TelegramUserPresence
+            if chat.online == true { presence = TelegramUserPresence(status: .present(until: Int32.max), lastActivity: 0) }
+            else if let lastSeen = chat.lastSeen {
+                let timestamp = Int32(clamping: Int64(lastSeen.timeIntervalSince1970))
+                presence = TelegramUserPresence(status: .present(until: timestamp), lastActivity: timestamp)
+            } else { presence = TelegramUserPresence(status: .recently(isHidden: false), lastActivity: 0) }
+            var (text, isActivity) = stringAndActivityForUserPresence(strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, presence: EnginePeer.Presence(presence), relativeTo: Int32(clamping: Int64(Date().timeIntervalSince1970)), expanded: true)
+            if chat.online != true, chat.lastSeen == nil, !chat.status.isEmpty { text = chat.status; isActivity = false }
+            let data = PeerInfoScreenData(
                 peer: peer,
                 chatPeer: peer,
                 savedMessagesPeer: nil,
-                cachedData: CachedUserData().withUpdatedAbout(chat.bio).withUpdatedIsBlocked(chat.blocked == true),
-                status: PeerInfoStatusData(text: text, isActivity: chat.online == true, key: nil),
-                peerNotificationSettings: nil,
+                cachedData: CachedUserData().withUpdatedAbout(chat.bio).withUpdatedIsBlocked(chat.blocked == true).withUpdatedBirthday(chat.birthdayData.flatMap { try? JSONDecoder().decode(TelegramBirthday.self, from: $0) }),
+                status: PeerInfoStatusData(text: text, isActivity: isActivity, key: nil),
+                peerNotificationSettings: TelegramPeerNotificationSettings.defaultSettings.withUpdatedMuteState(chat.muted == true ? .muted(until: Int32.max) : .unmuted),
                 threadNotificationSettings: nil,
                 globalNotificationSettings: nil,
                 isContact: chat.isContact == true,
-                availablePanes: [],
+                availablePanes: [.gifts, .media, .savedMessages],
                 groupsInCommon: nil,
                 linkedDiscussionPeer: nil,
                 linkedMonoforumPeer: nil,
@@ -84,6 +93,8 @@ public final class LocalPeerInfoProfile {
                 savedMusicState: nil,
                 managedByBot: nil
             )
+            data.localProfile = self
+            return data
         }
         |> deliverOnMainQueue
     }

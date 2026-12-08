@@ -8,6 +8,26 @@ import TelegramCore
 
 extension ChatControllerImpl {    
     func updateSearch(_ interfaceState: ChatPresentationInterfaceState) -> ChatPresentationInterfaceState? {
+        if let local = self.localChatContents, let chat = local.chat {
+            self.searching.set(false)
+            self.searchDisposable?.set(nil)
+            guard let search = interfaceState.search else { self.searchState = nil; self.searchResultsCount.set(0); self.searchResult.set(.single(nil)); return nil }
+            let query = search.query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let messages = query.isEmpty ? [] : local.renderedMessages(chat).filter { $0.text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+            let indices = messages.map(\.index).sorted()
+            let current = search.resultsState?.currentId.flatMap { id in indices.first(where: { $0.id == id }) } ?? indices.last
+            let state = SearchMessagesState.local(messages: messages)
+            let results = ChatSearchResultsState(messageIndices: indices, currentId: current?.id, state: state, totalCount: Int32(messages.count), completed: true)
+            let location = SearchMessagesLocation.peer(peerId: localDemoPeerId(local.id), fromId: nil, tags: nil, reactions: nil, threadId: nil, minDate: nil, maxDate: nil)
+            if search.resultsState == results, self.searchState?.query == search.query { return nil }
+            self.searchResultsCount.set(Int32(messages.count))
+            self.searchResult.set(.single((SearchMessagesResult(messages: messages, readStates: [:], threadInfo: [:], totalCount: Int32(messages.count), completed: true), state, location)))
+            let changed = self.searchState?.query != search.query
+            self.searchState = ChatSearchState(query: search.query, location: location, loadMoreState: nil)
+            if changed, let current { Queue.mainQueue().async { [weak self] in self?.navigateToMessage(from: nil, to: .index(current), forceInCurrentChat: true) } }
+            if search.resultsState == results { return nil }
+            return interfaceState.updatedSearch(search.withUpdatedResultsState(results))
+        }
         guard let peerId = self.chatLocation.peerId else {
             return nil
         }
