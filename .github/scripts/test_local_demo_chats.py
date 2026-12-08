@@ -124,12 +124,17 @@ assert(localAccessoryPanelMessage(state: ChatPresentationInterfaceState(subject:
             directory = Path(temp)
             module = directory / "PeerInfoPaneNode.swift"
             module.write_text(provider, encoding="utf-8")
+            compiler = shutil.which("swiftc")
+            self.assertIsNotNone(compiler, "Swift compiler unavailable")
             flags = ["-swift-version", "5", "-warnings-as-errors"]
-            result = subprocess.run([SWIFT, "-frontend", "-emit-module", "-module-name", "PeerInfoPaneNode", *flags, str(module), "-o", str(directory / "PeerInfoPaneNode.swiftmodule")], capture_output=True, text=True, timeout=60)
+            if sys.platform == "darwin":
+                sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+                flags += ["-target", "arm64-apple-ios13.0", "-sdk", sdk]
+            result = subprocess.run([compiler, "-emit-module", "-module-name", "PeerInfoPaneNode", *flags, str(module), "-o", str(directory / "PeerInfoPaneNode.swiftmodule")], capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             main = directory / "main.swift"
             main.write_text(client, encoding="utf-8")
-            command = [SWIFT, "-frontend", "-typecheck", *flags, "-I", temp, str(main)]
+            command = [compiler, "-typecheck", *flags, "-I", temp, str(main)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             main.write_text(client.replace("import PeerInfoPaneNode", ""), encoding="utf-8")
