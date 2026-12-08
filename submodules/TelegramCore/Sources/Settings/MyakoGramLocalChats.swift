@@ -45,7 +45,7 @@ public enum LocalProfileInput {
         return name
     }
     public static func giftSlug(_ input: String) -> String? {
-        guard let url = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme == "https", url.host?.lowercased() == "t.me", url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil else { return nil }
+        guard let url = URLComponents(string: input.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme == "https", url.percentEncodedPath == url.path, url.host?.lowercased() == "t.me", url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil else { return nil }
         let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 3, parts[0].isEmpty, parts[1] == "nft" else { return nil }
         let slug = String(parts[2])

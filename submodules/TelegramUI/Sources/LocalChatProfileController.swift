@@ -51,7 +51,7 @@ private enum LocalProfileEntry: ItemListNodeEntry {
         case let .text(_, text): return ItemListTextItem(presentationData: presentationData, text: .plain(text), sectionId: section)
         case let .field(id, title, value, multiline):
             if multiline { return ItemListMultilineInputItem(presentationData: presentationData, systemStyle: .glass, text: value, placeholder: title, maxLength: ItemListMultilineInputItemTextLimit(value: 1000, display: true), sectionId: section, style: .blocks, textUpdated: { actions.changed(id, $0) }) }
-            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: title + ": "), text: value, placeholder: title, type: id == 2 ? .username : .regular(capitalization: true, autocorrection: true), clearType: .always, tag: nil, sectionId: section, textUpdated: { actions.changed(id, $0) }, action: {})
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: title + ": "), text: value, placeholder: title, type: .regular(capitalization: id != 2 && id != 30, autocorrection: id != 2 && id != 30), clearType: .always, tag: nil, sectionId: section, textUpdated: { actions.changed(id, $0) }, action: {})
         case let .toggle(id, title, value): return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: title, value: value, sectionId: section, style: .blocks, updated: { actions.changed(id, $0 ? "1" : "0") })
         case let .action(id, title, label):
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: label, sectionId: section, style: .blocks, action: { actions.action(id) })
@@ -78,7 +78,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
     }
     func change(_ f: (inout LocalDemoChat) -> Void) { let updated = draft.modify { current in var next = current; f(&next); return next }; value.set(updated) }
     actions.changed = { id, value in let text = String(value.prefix(id == 4 ? 1000 : 256)); change { chat in
-        switch id { case 0: chat.firstName = text; case 1: chat.lastName = text; case 2: chat.username = text; case 3: chat.displayId = text; case 4: chat.bio = text; case 5: chat.status = text; case 6: chat.online = text == "1"; case 7: chat.premium = text == "1"; case 8: chat.verified = text == "1"; default: break }
+        switch id { case 0: chat.firstName = text; case 1: chat.lastName = text; case 2: chat.username = LocalProfileInput.username(text) ?? text; case 3: chat.displayId = text; case 4: chat.bio = text; case 5: chat.status = text; case 6: chat.online = text == "1"; case 7: chat.premium = text == "1"; case 8: chat.verified = text == "1"; default: break }
     } }
     actions.action = { [weak actions] id in
         guard let controller, let actions else { return }
@@ -134,14 +134,14 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
             }
             importStatus.set(ru ? "Загрузка публичного профиля…" : "Loading public profile…")
             let importer = LocalChatProfileImport(context: context); actions.importer = importer
-            importer.start(username: username) { [weak controller, weak actions] profile, avatar, partial in
+            importer.start(username: username) { [weak controller, weak actions] profile, avatar, partial, avatarDone in
                 guard controller != nil, let actions else { return }
                 actions.importer = nil
                 guard var profile else { importStatus.set(ru ? "Профиль недоступен. Проверьте username и соединение." : "Profile unavailable. Check the username and connection."); return }
                 if let avatar {
                     guard let token = try? store.importFile(avatar, ext: "jpg", reserve: true) else { showError(); importStatus.set(ru ? "Не удалось сохранить фото" : "Could not save photo"); return }
                     files.tokens.append(token); profile.avatar = token
-                }
+                } else if !avatarDone { profile.avatar = draft.with { $0.avatar } }
                 change { $0.applyPublicProfile(profile) }
                 importStatus.set(partial ? (ru ? "Профиль скопирован. Подарки или фото могли загрузиться не полностью; можно повторить импорт." : "Profile copied. Gifts or photo may be incomplete; you can retry the import.") : (ru ? "Публичный профиль скопирован. Изменения сохранятся после нажатия «Готово»." : "Public profile copied. Tap Done to save changes."))
             }
@@ -172,7 +172,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
     }
     let signal = combineLatest(context.sharedContext.presentationData, value.get(), importStatus.get()) |> map { data, chat, status -> (ItemListControllerState, (ItemListNodeState, LocalProfileActions)) in
         let ru = data.strings.baseLanguageCode.hasPrefix("ru")
-        let done = ItemListNavigationButton(content: .text(create ? (ru ? "Создать" : "Create") : data.strings.Common_Done), style: .bold, enabled: actions.importer == nil && !chat.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action: {
+        let done = ItemListNavigationButton(content: .text(create ? (ru ? "Создать" : "Create") : data.strings.Common_Done), style: .bold, enabled: actions.importer == nil && (chat.username.isEmpty || LocalProfileInput.username(chat.username) != nil) && !chat.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action: {
             do { try store.update { chats in if let index = chats.firstIndex(where: { $0.id == chat.id }) { var updated = chat; updated.messages = chats[index].messages; chats[index] = updated } else { chats.append(chat) } }; completed(store, chat.id) }
             catch { controller?.present(textAlertController(context: context, title: nil, text: ru ? "Не удалось сохранить переписку" : "Could not save chat", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root)) }
         })
@@ -253,7 +253,11 @@ private func localChatGiftPicker(context: AccountContext, store: LocalDemoStore,
     }
     actions.action = { [weak actions] id in
         guard let actions else { return }
-        if id >= 100 { let values = currentGifts.with { $0 }; if Int(id - 100) < values.count { choose(values[Int(id - 100)]) }; return }
+        if id == 32 {
+            guard let controller, !currentGifts.with({ $0.isEmpty }) else { error(); return }
+            localChatPresentGiftCatalog(context: context, controller: controller, gifts: currentGifts.with({ $0 }), selected: choose)
+            return
+        }
         guard id == 31, !isBusy, let slug = LocalProfileInput.giftSlug(currentInput.with({ $0 })) else { if id == 31 { error() }; return }
         isBusy = true; busy.set(true)
         let token = UUID(); requestId = token
@@ -277,8 +281,7 @@ private func localChatGiftPicker(context: AccountContext, store: LocalDemoStore,
     }))
     let signal = combineLatest(context.sharedContext.presentationData, gifts.get(), input.get(), busy.get()) |> map { data, gifts, input, busy -> (ItemListControllerState, (ItemListNodeState, LocalProfileActions)) in
         let ru = data.strings.baseLanguageCode.hasPrefix("ru")
-        var entries: [LocalProfileEntry] = [.text(1, ru ? "Выберите подарок или вставьте ссылку на коллекционный подарок. Добавляется изображение и описание; покупки и передачи не происходит." : "Choose a gift or paste a collectible gift link. Only its appearance and description are added; no purchase or transfer occurs."), .field(30, "NFT", input, false), .action(31, busy ? (ru ? "Загрузка…" : "Loading…") : (ru ? "Добавить по ссылке" : "Add from Link"), "")]
-        entries += gifts.enumerated().map { index, gift in .action(Int32(100 + index), gift.title, "🎁") }
+        let entries: [LocalProfileEntry] = [.text(1, ru ? "Выберите подарок или вставьте ссылку на коллекционный подарок. Добавляется изображение и описание; покупки и передачи не происходит." : "Choose a gift or paste a collectible gift link. Only its appearance and description are added; no purchase or transfer occurs."), .field(30, "NFT", input, false), .action(31, busy ? (ru ? "Загрузка…" : "Loading…") : (ru ? "Добавить по ссылке" : "Add from Link"), ""), .action(32, ru ? "Выбрать обычный подарок" : "Choose a Regular Gift", gifts.isEmpty ? (ru ? "Загрузка…" : "Loading…") : "\(gifts.count)")]
         return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(ru ? "Добавить подарок" : "Add Gift"), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks), actions))
     }
     let result = ItemListController(context: context, state: signal); controller = result

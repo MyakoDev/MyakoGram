@@ -34,7 +34,7 @@ private final class LocalPeerInfoGiftsNode: PeerInfoScreenItemNode {
             valid.insert(gift.id)
             let card = cards[gift.id] ?? ComponentView<Empty>()
             cards[gift.id] = card
-            let size = card.update(transition: .immediate, component: AnyComponent(GiftItemComponent(context: context, style: .glass, theme: presentationData.theme, strings: presentationData.strings, subject: subject, mode: .profile, action: { item.action(gift.id) })), environment: {}, containerSize: CGSize(width: side, height: side))
+            let size = card.update(transition: .immediate, component: AnyComponent(GiftItemComponent(context: context, style: .glass, theme: presentationData.theme, strings: presentationData.strings, subject: subject, mode: .profile, allowAnimations: false, action: { item.action(gift.id) })), environment: {}, containerSize: CGSize(width: side, height: side))
             if let view = card.view {
                 if view.superview == nil { self.view.addSubview(view) }
                 view.frame = CGRect(x: inset + CGFloat(index % 3) * (side + 8), y: 8 + CGFloat(index / 3) * (side + 8), width: size.width, height: size.height)

@@ -17,7 +17,7 @@ final class LocalChatProfileImport {
     private let context: AccountContext
     private let disposables = DisposableSet()
     private var giftsContext: ProfileGiftsContext?
-    private var completion: ((LocalDemoChat?, URL?, Bool) -> Void)?
+    private var completion: ((LocalDemoChat?, URL?, Bool, Bool) -> Void)?
     private var profile: LocalDemoChat?
     private var avatar: URL?
     private var avatarDone = false
@@ -30,9 +30,9 @@ final class LocalChatProfileImport {
         self.completion = nil
         disposables.dispose()
         giftsContext = nil
-        completion(profile, avatar, partial || force)
+        completion(profile, avatar, partial || force, avatarDone)
     }
-    func start(username: String, completion: @escaping (LocalDemoChat?, URL?, Bool) -> Void) {
+    func start(username: String, completion: @escaping (LocalDemoChat?, URL?, Bool, Bool) -> Void) {
         self.completion = completion
         DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.finish(force: true) }
         disposables.add((context.engine.peers.resolvePeerByName(name: username, referrer: nil)

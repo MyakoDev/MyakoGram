@@ -62,7 +62,7 @@ final class LocalChatContents: ChatLocalContentsProtocol {
                 let records = Dictionary(uniqueKeysWithValues: chat.messages.compactMap { record in record.localIndex.map { ($0, record) } })
                 for message in self.renderedMessages(chat) {
                     let record = records[message.id.id]
-                    entries.append(MessageHistoryEntry(message: message, isRead: record?.read ?? true, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: false)))
+                    entries.append(MessageHistoryEntry(message: message, isRead: record?.read ?? true, location: nil, monthLocation: nil, attributes: MutableMessageHistoryEntryAttributes(authorIsContact: chat.isContact == true)))
                 }
             }
             let update: ViewUpdateType = first ? .Initial : .Generic; first = false
