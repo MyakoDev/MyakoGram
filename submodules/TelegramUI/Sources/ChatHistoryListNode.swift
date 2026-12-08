@@ -220,6 +220,9 @@ private func mappedInsertEntries(context: AccountContext, chatLocation: ChatLoca
     var disableFloatingDateHeaders = false
     if case .customChatContents = chatLocation {
         disableFloatingDateHeaders = true
+        if case let .customChatContents(contents) = associatedData.subject {
+            disableFloatingDateHeaders = contents.kind != .localChat
+        }
     }
     
     return entries.map { entry -> ListViewInsertItem in
@@ -277,6 +280,9 @@ private func mappedUpdateEntries(context: AccountContext, chatLocation: ChatLoca
     var disableFloatingDateHeaders = false
     if case .customChatContents = chatLocation {
         disableFloatingDateHeaders = true
+        if case let .customChatContents(contents) = associatedData.subject {
+            disableFloatingDateHeaders = contents.kind != .localChat
+        }
     }
     
     return entries.map { entry -> ListViewUpdateItem in
@@ -2128,6 +2134,10 @@ public final class ChatHistoryListNodeImpl: ListViewImpl, ChatHistoryNode, ChatH
                     includeEmbeddedSavedChatInfo = true
                 }
                                 
+                var includeUnreadEntry = mode == .bubbles
+                if case let .customChatContents(contents) = subject, contents.kind == .localChat {
+                    includeUnreadEntry = false
+                }
                 let previousChatHistoryEntriesForViewState = chatHistoryEntriesForViewState.with({ $0 })
                 let (baseFilteredEntries, updatedChatHistoryEntriesForViewState) = chatHistoryEntriesForView(
                     currentState: previousChatHistoryEntriesForViewState,
@@ -2135,7 +2145,7 @@ public final class ChatHistoryListNodeImpl: ListViewImpl, ChatHistoryNode, ChatH
                     location: chatLocation,
                     subject: subject,
                     view: view,
-                    includeUnreadEntry: mode == .bubbles,
+                    includeUnreadEntry: includeUnreadEntry,
                     includeEmptyEntry: mode == .bubbles && tag == nil,
                     includeChatInfoEntry: mode == .bubbles,
                     includeEmbeddedSavedChatInfo: includeEmbeddedSavedChatInfo,

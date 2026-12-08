@@ -805,8 +805,8 @@ private final class ChatEmptyNodeCloudChatContent: ASDisplayNode, ChatEmptyNodeC
             if case let .customChatContents(customChatContents) = interfaceState.subject {
                 switch customChatContents.kind {
                 case .localChat:
-                    titleString = interfaceState.strings.baseLanguageCode.hasPrefix("ru") ? "Локальный чат" : "Local Chat"
-                    strings = [interfaceState.strings.baseLanguageCode.hasPrefix("ru") ? "Сообщения остаются на устройстве. Стрелки вверх и вниз создают сообщения от разных сторон." : "Messages stay on this device. The up and down arrows send as either side."]
+                    titleString = interfaceState.strings.Conversation_EmptyPlaceholder
+                    strings = []
                 case let .quickReplyMessageInput(shortcut, shortcutType):
                     switch shortcutType {
                     case .generic:

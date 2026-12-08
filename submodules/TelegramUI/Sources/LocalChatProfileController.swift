@@ -57,7 +57,7 @@ private enum LocalProfileEntry: ItemListNodeEntry {
 
 func localChatCreateController(context: AccountContext, completed: @escaping (LocalDemoStore, UUID) -> Void) -> ViewController {
     do { return localProfileEditor(context: context, store: try localChatStore(context), chat: LocalDemoChat(), create: true, completed: completed) }
-    catch { let data = context.sharedContext.currentPresentationData.with { $0 }; return textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Не удалось открыть локальное хранилище" : "Could not open local storage", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]) }
+    catch { let data = context.sharedContext.currentPresentationData.with { $0 }; return textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Не удалось открыть хранилище" : "Could not open storage", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]) }
 }
 
 private func localProfileEditor(context: AccountContext, store: LocalDemoStore, chat: LocalDemoChat, create: Bool, completed: @escaping (LocalDemoStore, UUID) -> Void) -> ViewController {
@@ -69,11 +69,11 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
     let files = LocalProfileFiles(store: store)
     func showError() {
         let data = context.sharedContext.currentPresentationData.with { $0 }
-        controller?.present(textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Не удалось сохранить локальные данные. Проверьте свободное место." : "Could not save local data. Check available storage.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root))
+        controller?.present(textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Не удалось сохранить данные. Проверьте свободное место." : "Could not save data. Check available storage.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root))
     }
     func change(_ f: (inout LocalDemoChat) -> Void) { let updated = draft.modify { current in var next = current; f(&next); return next }; value.set(updated) }
     actions.changed = { id, value in let text = String(value.prefix(id == 4 ? 1000 : 256)); change { chat in
-        switch id { case 0: chat.firstName = text; case 1: chat.lastName = text; case 2: chat.username = text; case 3: chat.displayId = text; case 4: chat.bio = text; case 5: chat.status = text; case 6: chat.online = text == "1"; case 7: chat.premium = text == "1"; default: break }
+        switch id { case 0: chat.firstName = text; case 1: chat.lastName = text; case 2: chat.username = text; case 3: chat.displayId = text; case 4: chat.bio = text; case 5: chat.status = text; case 6: chat.online = text == "1"; case 7: chat.premium = text == "1"; case 8: chat.verified = text == "1"; default: break }
     } }
     actions.action = { id in
         guard let controller else { return }
@@ -149,10 +149,10 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
         let ru = data.strings.baseLanguageCode.hasPrefix("ru")
         let done = ItemListNavigationButton(content: .text(create ? (ru ? "Создать" : "Create") : data.strings.Common_Done), style: .bold, enabled: !chat.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action: {
             do { try store.update { chats in if let index = chats.firstIndex(where: { $0.id == chat.id }) { var updated = chat; updated.messages = chats[index].messages; chats[index] = updated } else { chats.append(chat) } }; completed(store, chat.id) }
-            catch { controller?.present(textAlertController(context: context, title: nil, text: ru ? "Не удалось сохранить локальный чат" : "Could not save local chat", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root)) }
+            catch { controller?.present(textAlertController(context: context, title: nil, text: ru ? "Не удалось сохранить переписку" : "Could not save chat", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root)) }
         })
-        let entries: [LocalProfileEntry] = [.header(chat, true), .text(1, ru ? "Локальный чат. Профиль и сообщения остаются на устройстве." : "Local Chat. The profile and messages stay on this device."), .field(2, "Username", chat.username, false), .field(3, ru ? "Локальный ID" : "Local ID", chat.displayId, false), .field(4, ru ? "Описание" : "About", chat.bio, true), .field(5, ru ? "Статус" : "Status", chat.status, false), .toggle(6, ru ? "В сети" : "Online", chat.online == true), .toggle(7, ru ? "Декоративный Premium" : "Decorative Premium", chat.premium == true), .action(11, ru ? "Emoji-статус" : "Emoji Status", chat.emojiStatusId == nil ? "" : "✓"), .action(12, ru ? "Фон переписки" : "Chat Wallpaper", ""), .action(13, ru ? "Цвет профиля" : "Profile Color", ""), .action(14, ru ? "Последнее посещение" : "Last Seen", chat.lastSeen.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short) } ?? ""), .action(15, ru ? "Фон из галереи" : "Wallpaper from Photos", ""), .action(16, ru ? "Сбросить фон" : "Reset Wallpaper", ""), .action(20, ru ? "Предварительный просмотр" : "Preview", "")]
-        return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(create ? (ru ? "Создать локальный чат" : "Create Local Chat") : (ru ? "Редактировать профиль" : "Edit Profile")), leftNavigationButton: nil, rightNavigationButton: done, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks), actions))
+        let entries: [LocalProfileEntry] = [.header(chat, true), .text(1, ru ? "Профиль и сообщения хранятся только на этом устройстве." : "The profile and messages stay on this device."), .field(2, "Username", chat.username, false), .field(3, ru ? "ID" : "ID", chat.displayId, false), .field(4, ru ? "Описание" : "About", chat.bio, true), .field(5, ru ? "Статус" : "Status", chat.status, false), .toggle(6, ru ? "В сети" : "Online", chat.online == true), .toggle(7, ru ? "Premium" : "Premium", chat.premium == true), .toggle(8, ru ? "Значок верификации" : "Verified Badge", chat.verified == true), .action(11, ru ? "Emoji-статус" : "Emoji Status", chat.emojiStatusId == nil ? "" : "✓"), .action(12, ru ? "Фон переписки" : "Chat Wallpaper", ""), .action(13, ru ? "Цвет профиля" : "Profile Color", ""), .action(14, ru ? "Последнее посещение" : "Last Seen", chat.lastSeen.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short) } ?? ""), .action(15, ru ? "Фон из галереи" : "Wallpaper from Photos", ""), .action(16, ru ? "Сбросить фон" : "Reset Wallpaper", ""), .action(20, ru ? "Предварительный просмотр" : "Preview", "")]
+        return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(create ? (ru ? "Новая переписка" : "New Conversation") : (ru ? "Редактировать профиль" : "Edit Profile")), leftNavigationButton: nil, rightNavigationButton: done, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks), actions))
     }
     let result = ItemListController(context: context, state: signal)
     controller = result
@@ -171,7 +171,7 @@ func localChatProfileController(context: AccountContext, contents: LocalChatCont
         case .delete:
             let data = context.sharedContext.currentPresentationData.with { $0 }
             let ru = data.strings.baseLanguageCode.hasPrefix("ru")
-            controller.present(textAlertController(context: context, title: ru ? "Удалить локальный чат?" : "Delete Local Chat?", text: ru ? "Профиль, сообщения и вложения будут удалены с этого устройства." : "The profile, messages and attachments will be deleted from this device.", actions: [
+            controller.present(textAlertController(context: context, title: ru ? "Удалить переписку?" : "Delete Chat?", text: ru ? "Профиль, сообщения и вложения будут удалены с этого устройства." : "The profile, messages and attachments will be deleted from this device.", actions: [
                 TextAlertAction(type: .genericAction, title: data.strings.Common_Cancel, action: {}),
                 TextAlertAction(type: .destructiveAction, title: data.strings.Common_Delete, action: { [weak controller] in
                     do {

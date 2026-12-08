@@ -4978,6 +4978,16 @@ extension ChatControllerImpl {
                     strongSelf.chatDisplayNode.navigateButtons.unreadCount = Int32(count)
                 })
 
+                if self.localChatContents != nil {
+                    self.chatUnreadCountDisposable?.dispose()
+                    self.chatUnreadCountDisposable = (self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.TotalReadCounters())
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] counters in
+                        guard let self else { return }
+                        let settings = self.context.sharedContext.currentInAppNotificationSettings.with { $0 }
+                        let count = renderedTotalUnreadCount(inAppSettings: settings, totalUnreadState: counters._asCounters()).0
+                        self.navigationItem.badge = count > 0 ? "\(count)" : ""
+                    })
+                }
                 if case let .peer(peerId) = self.chatLocation {
                     self.chatUnreadCountDisposable?.dispose()
                     self.chatUnreadCountDisposable = (self.context.engine.data.subscribe(

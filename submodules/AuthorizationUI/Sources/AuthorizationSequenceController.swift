@@ -58,6 +58,11 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
     private var didPlayPresentationAnimation = false
     private let proxyButton = ComponentView<NavigationButtonComponentEnvironment>()
     private let proxyButtonBackground = GlassContextExtractableContainer()
+    private var proxyButtonLayout: ContainerViewLayout?
+    private var localProxySelected = false
+    private var localProxyButtonStatus: ChatTitleProxyStatus = .available
+    private var localProxySettingsDisposable: Disposable?
+    private let localProxyActionDisposable = MetaDisposable()
     
     private let _ready = Promise<Bool>()
     override public var ready: Promise<Bool> {
@@ -107,6 +112,20 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
             self?.updateState(state: state)
         }).strict()
         
+        self.localProxySettingsDisposable = (combineLatest(
+            self.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings]),
+            myakoGramLocalProxyStatus()
+        ) |> deliverOnMainQueue).start(next: { [weak self] data, status in
+            guard let self else { return }
+            let settings = data.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? ProxySettings.defaultSettings
+            let selected = settings.enabled && settings.localWebSocketEnabled
+            let buttonStatus: ChatTitleProxyStatus = selected ? (status.phase == "connected" && settings.effectiveActiveServer == status.server ? .connected : .connecting) : .available
+            guard selected != self.localProxySelected || buttonStatus != self.localProxyButtonStatus else { return }
+            self.localProxySelected = selected
+            self.localProxyButtonStatus = buttonStatus
+            if let layout = self.proxyButtonLayout { self.updateProxyButton(layout, transition: .immediate) }
+        })
+
         self.applicationStateDisposable = (self.sharedContext.applicationBindings.applicationIsActive
         |> deliverOnMainQueue).start(next: { [weak self] isActive in
             guard let self else {
@@ -128,6 +147,8 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         self.stateDisposable?.dispose()
         self.actionDisposable.dispose()
         self.applicationStateDisposable?.dispose()
+        self.localProxySettingsDisposable?.dispose()
+        self.localProxyActionDisposable.dispose()
     }
     
     override public func loadView() {
@@ -137,12 +158,19 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
 
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
         super.containerLayoutUpdated(layout, transition: transition)
+        self.proxyButtonLayout = layout
+        self.updateProxyButton(layout, transition: transition)
+    }
 
+    private func updateProxyButton(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
         let buttonSize = self.proxyButton.update(
             transition: ComponentTransition(transition),
             component: AnyComponent(NavigationButtonComponent(
-                content: .proxy(status: .available),
+                content: .proxy(status: self.localProxyButtonStatus),
                 pressed: { [weak self] _ in
+                    self?.toggleLocalProxy()
+                },
+                contextAction: { [weak self] _, _ in
                     self?.proxyButtonPressed()
                 }
             )),
@@ -153,16 +181,20 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         )
         let sideInset = max(layout.safeInsets.right, 16.0)
         let topInset = max(layout.statusBarHeight ?? layout.safeInsets.top, 20.0) + 8.0
-        let buttonFrame = CGRect(origin: CGPoint(x: layout.size.width - sideInset - buttonSize.width, y: topInset), size: buttonSize)
+        let hasNextButton = (self.topViewController as? ViewController)?.navigationItem.rightBarButtonItem != nil
+        let trailingActionInset: CGFloat = hasNextButton ? 88.0 : 0.0
+        let buttonFrame = CGRect(origin: CGPoint(x: layout.size.width - sideInset - trailingActionInset - buttonSize.width, y: topInset), size: buttonSize)
 
         if let proxyButtonView = self.proxyButton.view {
             if self.proxyButtonBackground.superview == nil {
                 self.view.addSubview(self.proxyButtonBackground)
             }
             if proxyButtonView.superview !== self.proxyButtonBackground.contentView {
-                proxyButtonView.accessibilityLabel = "Proxy"
                 self.proxyButtonBackground.contentView.addSubview(proxyButtonView)
             }
+            let ru = self.presentationData.strings.baseLanguageCode.hasPrefix("ru")
+            proxyButtonView.accessibilityLabel = self.localProxySelected ? (ru ? "Отключить локальный прокси" : "Disconnect Local Proxy") : (ru ? "Подключить локальный прокси" : "Connect Local Proxy")
+            proxyButtonView.accessibilityHint = ru ? "Удерживайте, чтобы открыть настройки других прокси" : "Touch and hold for other proxy settings"
             transition.updateFrame(view: self.proxyButtonBackground, frame: buttonFrame)
             transition.updateFrame(view: proxyButtonView, frame: CGRect(origin: CGPoint(), size: buttonSize))
             self.proxyButtonBackground.update(size: buttonSize, cornerRadius: buttonSize.height * 0.5, isDark: self.presentationData.theme.overallDarkAppearance, tintColor: .init(kind: .panel), isInteractive: true, transition: ComponentTransition(transition))
@@ -192,6 +224,12 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
         if isVisible {
             self.view.bringSubviewToFront(self.proxyButtonBackground)
         }
+    }
+
+    private func toggleLocalProxy() {
+        self.localProxyActionDisposable.set(updateProxySettingsInteractively(accountManager: self.sharedContext.accountManager, { settings in
+            return settings.withUpdatedLocalWebSocketEnabled(!(settings.enabled && settings.localWebSocketEnabled))
+        }).start())
     }
 
     private func proxyButtonPressed() {

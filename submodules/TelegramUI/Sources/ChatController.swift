@@ -5946,7 +5946,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             chatInfoButtonItem = UIBarButtonItem(customDisplayNode: avatarNode)!
             self.avatarNode = avatarNode
         case .customChatContents:
-            chatInfoButtonItem = UIBarButtonItem(title: "", style: .plain, target: nil, action: nil)
+            if case let .customChatContents(contents) = subject, contents.kind == .localChat {
+                let avatarNode = ChatAvatarNavigationNode()
+                chatInfoButtonItem = UIBarButtonItem(customDisplayNode: avatarNode)!
+                self.avatarNode = avatarNode
+            } else {
+                chatInfoButtonItem = UIBarButtonItem(title: "", style: .plain, target: nil, action: nil)
+            }
         }
         chatInfoButtonItem.target = self
         chatInfoButtonItem.action = #selector(self.rightNavigationButtonAction)

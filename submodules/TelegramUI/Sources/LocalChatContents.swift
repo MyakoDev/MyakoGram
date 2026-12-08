@@ -23,16 +23,24 @@ final class LocalChatContents: ChatLocalContentsProtocol {
     private var reservedFiles = Set<String>()
     var chat: LocalDemoChat? { store.chats.first { $0.id == id } }
     var localPeer: TelegramUser { store.localPeer(chat ?? LocalDemoChat()) }
+    var titlePresence: TelegramUserPresence {
+        if chat?.online == true { return TelegramUserPresence(status: .present(until: Int32.max), lastActivity: 0) }
+        if let date = chat?.lastSeen {
+            let timestamp = Int32(clamping: Int64(date.timeIntervalSince1970))
+            return TelegramUserPresence(status: .present(until: timestamp), lastActivity: timestamp)
+        }
+        return TelegramUserPresence(status: .recently(isHidden: false), lastActivity: 0)
+    }
+    var customTitleSubtitle: String? {
+        guard let chat, chat.online != true, chat.lastSeen == nil, !chat.status.isEmpty else { return nil }
+        return chat.status
+    }
     var localStatusText: String {
         let ru = context.sharedContext.currentPresentationData.with { $0.strings.baseLanguageCode.hasPrefix("ru") }
-        let marker = ru ? "Локальный чат" : "Local Chat"
-        guard let chat else { return marker }
-        if chat.online == true { return (ru ? "в сети" : "online") + " · " + marker }
-        if let date = chat.lastSeen {
-            let formatter = DateFormatter(); formatter.dateStyle = .short; formatter.timeStyle = .short
-            return formatter.string(from: date) + " · " + marker
-        }
-        return [chat.status, marker].filter { !$0.isEmpty }.joined(separator: " · ")
+        guard let chat else { return "" }
+        if chat.online == true { return ru ? "в сети" : "online" }
+        if let date = chat.lastSeen { return DateFormatter.localizedString(from: date, dateStyle: .short, timeStyle: .short) }
+        return chat.status
     }
     var profileUpdates: Signal<Void, NoError> { return store.updates |> map { _ -> Void in } }
     var messageLimit: Int? { nil }
@@ -234,7 +242,7 @@ func localChatController(context: AccountContext, store: LocalDemoStore, id: UUI
     contents.openProfile = { [weak controller, weak contents] in if let contents { controller?.push(localChatProfileController(context: context, contents: contents)) } }
     contents.reportError = { [weak controller] in
         let data = context.sharedContext.currentPresentationData.with { $0 }
-        controller?.present(textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Не удалось сохранить локальный чат или вложение. Изменения не применены." : "Could not save the local chat or attachment. Changes were not applied.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root))
+        controller?.present(textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Не удалось сохранить переписку или вложение. Изменения не применены." : "Could not save the chat or attachment. Changes were not applied.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root))
     }
     return controller
 }

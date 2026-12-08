@@ -43,8 +43,13 @@ func myakoGramAppBadge(size: CGSize) -> UIImage {
         UIColor.white.withAlphaComponent(0.35).setFill()
         context.fill(CGRect(x: 28, y: 6, width: 0.5, height: max(0, size.height - 12)))
         let text = "MyakoGram" as NSString
-        let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10.0, weight: .semibold), .foregroundColor: UIColor.white]
+        let textX: CGFloat = 33.0
+        let availableWidth = max(1.0, bounds.maxX - textX - 6.0)
+        var attributes: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10.0, weight: .semibold), .foregroundColor: UIColor.white]
+        let naturalSize = text.size(withAttributes: attributes)
+        let fontSize = min(10.0, 10.0 * availableWidth / max(1.0, naturalSize.width))
+        attributes[.font] = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
         let textSize = text.size(withAttributes: attributes)
-        text.draw(at: CGPoint(x: 33, y: (size.height - textSize.height) / 2.0), withAttributes: attributes)
+        text.draw(at: CGPoint(x: textX, y: floor((size.height - textSize.height) / 2.0)), withAttributes: attributes)
     }
 }

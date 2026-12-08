@@ -314,7 +314,7 @@ let observer = NotificationCenter.default.addObserver(forName: LocalDemoStore.ch
 defer { NotificationCenter.default.removeObserver(observer) }
 try store.update { $0 = [] }
 assert(observed == 1 && fm.fileExists(atPath: tokenURL.path))
-var chat = LocalDemoChat(); chat.online = true; chat.premium = true; chat.emojiStatusId = 987654321; chat.profileColor = 2
+var chat = LocalDemoChat(); chat.online = true; chat.premium = true; chat.verified = true; chat.emojiStatusId = 987654321; chat.profileColor = 2
 chat.lastSeen = Date(timeIntervalSince1970: 1234567890)
 chat.wallpaperData = Data([4, 5])
 var message = LocalDemoMessage(); message.pinned = true; message.version = 2
@@ -339,7 +339,7 @@ class LocalDemoEditorTypes(unittest.TestCase):
     def test_iphoneos_editor_types_and_availability(self):
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
         result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk,
-                                 str(ROOT / "submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift"), str(ROOT / "submodules/TelegramUI/Sources/LocalChatAssetPicker.swift")], capture_output=True, text=True, timeout=120)
+                                 str(ROOT / "submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift"), str(ROOT / "submodules/TelegramUI/Sources/LocalChatAssetPicker.swift"), str(ROOT / "submodules/Display/Source/MyakoGramAppBadge.swift")], capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

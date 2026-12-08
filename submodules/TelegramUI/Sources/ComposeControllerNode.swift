@@ -54,7 +54,7 @@ final class ComposeControllerNode: ASDisplayNode {
             ContactListAdditionalOption(title: self.presentationData.strings.Compose_NewChannel, icon: .generic(UIImage(bundleImageName: "Contact List/CreateChannelActionIcon")!), action: {
                 openCreateNewChannelImpl?()
             }),
-            ContactListAdditionalOption(title: self.presentationData.strings.baseLanguageCode.hasPrefix("ru") ? "Создать локальный чат" : "Create Local Chat", icon: .generic(UIImage(bundleImageName: "Contact List/CreateGroupActionIcon")!), action: {
+            ContactListAdditionalOption(title: self.presentationData.strings.baseLanguageCode.hasPrefix("ru") ? "Создать переписку" : "Create a Conversation", icon: .generic(UIImage(bundleImageName: "Contact List/CreateGroupActionIcon")!), action: {
                 openCreateLocalChatImpl?()
             })
         ], includeChatList: false, topPeers: .none)), onlyWriteable: false, isGroupInvitation: false, displayPermissionPlaceholder: false)

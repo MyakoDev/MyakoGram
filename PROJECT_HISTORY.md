@@ -807,3 +807,56 @@ PeerInfoStatusData публично объявлен в PeerInfoPaneNode, а н�
 Повторный короткий preflight №2 https://github.com/MyakoDev/MyakoGram/actions/runs/48056021514 для 2bd453e3e1483adab2f9195143c209ca0a17944d завершился success за 65 секунд. На настоящем Xcode 26.2 прошли разбор всех 12 изменённых Swift-файлов, регрессионный typecheck PeerInfoStatusData с настоящим владельцем модуля и отрицательным контролем без импорта, iPhoneOS SDK typecheck модели/редактора. Перед этой проверкой первый транспортный запрос dispatch вернул HTTP 000; чтение списка подтвердило отсутствие нового запуска, повторный запрос принят HTTP 204. Выполнены ровно два коротких preflight: первый выявил настройку SDK теста, второй успешно проверил исправленный тест. Исходники приложения между ними не менялись.
 
 Только после успешного preflight отправлен единственный полный workflow_dispatch текущего поручения: HTTP 204, use_bazel_cache=true. API подтвердил сборку №29 https://github.com/MyakoDev/MyakoGram/actions/runs/48056321049 со статусом in_progress и точным head_sha 2bd453e3e1483adab2f9195143c209ca0a17944d — тем же, который прошёл короткую macOS-проверку. Никаких других полных запусков не отправлялось; текущее разрешение на одну полноценную сборку использовано. Результат полной компиляции TelegramUI/IPA пока неизвестен, iPhone не проверялся. Длительное наблюдение за полной сборкой не запускается. Неизменяемый proxy-stable-v1 повторно проверен: 6dd55f04a6212bc66c572195cff0b534130f46c1. Эта отдельная документационная запись не меняет исходники уже начатой сборки и не запускает ещё одну компиляцию.
+
+
+### 08.12.2026 — оформление переписок, согласие и ручной прокси на регистрации
+
+Поручение пользователя по четырём скриншотам: исправить сообщения/профиль/аватар в шапке/островок, приблизить верхнюю панель к обычному Telegram, добавить согласие перед созданием переписки. Пользователь отдельно отменил прежнюю обязательную отметку: в переписке, профиле и списке не должно быть «Локальный»/«Демо». Это новое явное указание имеет приоритет над прежним требованием постоянного маркера; предупреждение перенесено в отдельное согласие до создания. Дополнительно поручено добавить включение встроенного прокси справа вверху на регистрации и убрать автоматические плашки о прокси при входе/после регистрации. Commit/push разрешены. Новая полная сборка IPA в этих сообщениях не разрешена отдельно, прежнее разрешение уже использовано запуском №29; выполняются локальные проверки и короткий ручной Swift preflight без Bazel/IPA/секретов. Основной workflow не запускается.
+
+API подтвердил success №29 https://github.com/MyakoDev/MyakoGram/actions/runs/48056321049 для 2bd453e3e1483adab2f9195143c209ca0a17944d. Новые скриншоты показывают установленную версию, но не подтверждают будущие изменения этого этапа. Стабильный тег proxy-stable-v1 не изменяется.
+
+Причина отсутствия аватара в шапке: ChatController.init для .customChatContents создавал пустой UIBarButtonItem. Теперь только для .localChat создаётся настоящий ChatAvatarNavigationNode, который уже обновляется штатным ContentData. Заголовок .custom заменён на ChatTitleContent.peer с настоящим PeerData и синтетическим TelegramUserPresence: имя/значки и цвет «в сети» рисует обычный Telegram ChatTitleView. Подписки и действия остаются локальными; идентификаторы настоящих пользователей не используются. Кнопка назад получает реальный общий счётчик непрочитанных из существующих TotalReadCounters; число из референса не подставляется. Добавлен необязательный сохраняемый флаг значка верификации в редакторе и только в синтетическом peer, вместе с существующим Premium; реальный аккаунт не меняется.
+
+Из статуса, списка/превью, профиля и резервного пустого состояния удалены надписи «Локальный»/«Демо». Строка ID в отображаемом профиле убрана как нехарактерная для обычного Telegram; ID остаётся редактируемым метаданным и не становится внутренним peerId. Создание в Compose называется «Создать переписку». Перед открытием редактора требуется явное «Согласен, продолжить»: текст ограничивает назначение шутками/макетами/личным тестированием и запрещает выдавать вымышленную переписку за подлинную, обман/мошенничество/травлю/вред. «Отмена» не открывает редактор и не создаёт чат. Единственная текущая точка создания проверена поиском. Данные и сообщения по-прежнему только в защищённом LocalDemoStore/локальных медиа, без вставок в реальные диалоги и без отправки Telegram.
+
+Пузыри остаются настоящими ChatMessageBubbleItemNode с текущими настройками оформления. Для .localChat исправлены исключения общего custom-editor пути: включены обычные плавающие заголовки дат, восстановлена штатная подпись времени/галочек на медиа. Разделитель серверной границы непрочитанного не вставляется в редактируемую историю; сохранённое read продолжает управлять галочками сообщений. Остальные quick-reply/business/hashtag сценарии сохраняют прежние исключения. Принудительного изменения размера текста/темы реальных чатов нет.
+
+В MyakoGramAppBadge название теперь измеряется UIFont и уменьшается до доступной ширины с правым отступом; строка рисуется одной линией, чтобы последняя буква не обрезалась/не переносилась. Размер исходного badge, расположение и системные правила видимости окна не менялись. Внешний вид на устройстве ещё требует проверки.
+
+На регистрации существующая правая кнопка прокси теперь нажатием включает/отключает встроенный локальный прокси. Индикатор читает реальные ProxySettings и myakoGramLocalProxyStatus; удержание оставляет доступ к прежним настройкам других прокси. При наличии штатной кнопки «Далее» выделяется отдельное место слева от неё, чтобы не перекрывать продолжение регистрации. Подписки/операция отключаются в deinit. Использован уже существующий managedAutomaticProxyBootstrap для UnauthorizedAccount; новое сетевое ядро и второй listener не создаются.
+
+Рабочий переход настроек case 0 из MyakoGramWebSocketProxyController перенесён дословно в общий public ProxySettings.withUpdatedLocalWebSocketEnabled и вызывается из обоих экранов. Сверка текста подтвердила идентичность тела: сохраняются выбор локального маршрута, запрет самовольной внешней замены, восстановление предыдущего внешнего прокси при отключении и независимая настройка автозапуска. Фикстура прежнего теста proxy_bootstrap теперь берёт этот же production-переход. Маршруты DC2/DC4, TLS, listener, протокол и сетевые таймеры не изменяются.
+
+Из ApplicationContext удалены ровно две отложенные автоматические рекомендации «Для лучшей работы приложения лучше использовать прокси» и их служебные флаги/строки: одна показывалась на авторизации, вторая на главном экране. Подлинные ошибки авторизации, разрешения системы, ручные настройки/диагностика и обязательные лицензии сохранены.
+
+Проверки до отправки: 50 тестов обнаружены, 25 прошли на Windows, 25 нативных пропущены из-за отсутствия Swift/macOS/Bazel. Все 20 изменённых Swift-файлов разобраны tree-sitter; Python/YAML/Bash, зависимости BUILD, отсутствие удалённых recommendation-вызовов/видимых маркеров и git diff --check проверены. Вспомогательная сверка однажды читала файл без UTF-8 на Windows и остановилась на кодировке; повторная с явным UTF-8 прошла и подтвердила идентичность перенесённого перехода. В прежнем тесте сохранения новых полей добавлен verified roundtrip, iPhoneOS SDK typecheck дополнен настоящим MyakoGramAppBadge.swift. Короткий preflight расширен на изменённые TelegramCore/AuthorizationUI/SettingsUI/Display и полный набор тестов local_demo_chats/proxy_bootstrap. Его фактический запуск на момент записи ещё не выполнен. Эти проверки не заменяют полную компиляцию зависимостей TelegramUI и проверку интерфейса на iPhone.
+
+Проверить на iPhone: отказ/согласие до создания, отсутствие маркеров и строки ID, обновление аватара в шапке/профиле/списке, статус/значки/счётчик назад, обычные даты/галочки текстов и медиа, островок без обрезания в светлой/тёмной теме, включение/выключение прокси на всех шагах регистрации с доступной «Далее», удержание для внешних прокси, сохранение рабочего соединения после входа и отсутствие стартовых рекомендаций. Идентичность референсу 1:1 и работоспособность новых UI-путей пока не подтверждены устройством.
+
+Изменённые файлы:
+- `.github/scripts/test_local_demo_chats.py`
+- `.github/scripts/test_proxy_bootstrap.py`
+- `.github/workflows/local-chat-preflight.yml`
+- `submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift`
+- `submodules/ChatListUI/Sources/Node/LocalChatListEntries.swift`
+- `submodules/Display/Source/MyakoGramAppBadge.swift`
+- `submodules/SettingsUI/Sources/MyakoGramWebSocketProxyController.swift`
+- `submodules/TelegramCore/Sources/Settings/MyakoGramLocalChatRendering.swift`
+- `submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift`
+- `submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift`
+- `submodules/TelegramUI/Components/Chat/ChatEmptyNode/Sources/ChatEmptyNode.swift`
+- `submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMessageBubbleItemNode.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoProfile.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift`
+- `submodules/TelegramUI/Sources/ApplicationContext.swift`
+- `submodules/TelegramUI/Sources/Chat/ChatControllerLoadDisplayNode.swift`
+- `submodules/TelegramUI/Sources/ChatController.swift`
+- `submodules/TelegramUI/Sources/ChatControllerContentData.swift`
+- `submodules/TelegramUI/Sources/ChatHistoryListNode.swift`
+- `submodules/TelegramUI/Sources/ComposeController.swift`
+- `submodules/TelegramUI/Sources/ComposeControllerNode.swift`
+- `submodules/TelegramUI/Sources/LocalChatContents.swift`
+- `submodules/TelegramUI/Sources/LocalChatProfileController.swift`
+- `PROJECT_HISTORY.md`
+
+Чужие изменения LottieCpp/dav1d, icon.png и файл с именем `") {` сохранены и не входят в коммит.

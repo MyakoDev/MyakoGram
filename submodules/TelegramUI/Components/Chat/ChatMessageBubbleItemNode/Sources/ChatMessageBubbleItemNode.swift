@@ -2515,7 +2515,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
             }
 
-            if case .customChatContents = item.associatedData.subject {
+            if case let .customChatContents(contents) = item.associatedData.subject, contents.kind != .localChat {
             } else if (mosaicRange.upperBound == contentPropertiesAndLayouts.count || contentPropertiesAndLayouts[contentPropertiesAndLayouts.count - 1].3.isAttachment) && (!hasText || item.message.invertMedia) {
                 let message = item.content.firstMessage
 

@@ -24,7 +24,10 @@ public extension LocalDemoStore {
         if let token = chat.avatar, let url = try? file(token) {
             photo = [TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: 640, height: 640), resource: LocalFileReferenceMediaResource(localFilePath: url.path, randomId: Self.resourceNumber(token)), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)]
         }
-        return TelegramUser(id: localDemoPeerId(chat.id), accessHash: nil, firstName: chat.firstName, lastName: chat.lastName, username: chat.username.isEmpty ? nil : chat.username, phone: nil, photo: photo, botInfo: nil, restrictionInfo: nil, flags: chat.premium == true ? [.isPremium] : [], emojiStatus: chat.emojiStatusId.map { PeerEmojiStatus(content: .emoji(fileId: $0), expirationDate: nil) }, usernames: [], storiesHidden: nil, nameColor: chat.profileColor.map { .preset(PeerNameColor(rawValue: $0)) }, backgroundEmojiId: nil, profileColor: chat.profileColor.map(PeerNameColor.init(rawValue:)), profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+        var flags: UserInfoFlags = []
+        if chat.premium == true { flags.insert(.isPremium) }
+        if chat.verified == true { flags.insert(.isVerified) }
+        return TelegramUser(id: localDemoPeerId(chat.id), accessHash: nil, firstName: chat.firstName, lastName: chat.lastName, username: chat.username.isEmpty ? nil : chat.username, phone: nil, photo: photo, botInfo: nil, restrictionInfo: nil, flags: flags, emojiStatus: chat.emojiStatusId.map { PeerEmojiStatus(content: .emoji(fileId: $0), expirationDate: nil) }, usernames: [], storiesHidden: nil, nameColor: chat.profileColor.map { .preset(PeerNameColor(rawValue: $0)) }, backgroundEmojiId: nil, profileColor: chat.profileColor.map(PeerNameColor.init(rawValue:)), profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
     }
 
     func messages(_ chat: LocalDemoChat, outgoingName: String = "You") -> [Message] {

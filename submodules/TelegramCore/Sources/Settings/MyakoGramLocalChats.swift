@@ -36,6 +36,7 @@ public struct LocalDemoChat: Codable, Equatable {
     public var online: Bool?
     public var lastSeen: Date?
     public var premium: Bool?
+    public var verified: Bool?
     public var emojiStatusId: Int64?
     public var profileColor: Int32?
     public var wallpaperData: Data?

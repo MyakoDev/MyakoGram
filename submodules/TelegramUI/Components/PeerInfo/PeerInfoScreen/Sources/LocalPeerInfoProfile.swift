@@ -30,7 +30,6 @@ public final class LocalPeerInfoProfile {
             chat.id = self.id
             let peer = self.store.localPeer(chat)
             let ru = presentationData.strings.baseLanguageCode.hasPrefix("ru")
-            let marker = ru ? "Локальный чат" : "Local Chat"
             let status: String
             if chat.online == true {
                 status = ru ? "в сети" : "online"
@@ -39,7 +38,7 @@ public final class LocalPeerInfoProfile {
             } else {
                 status = chat.status
             }
-            let text = [status, marker].filter { !$0.isEmpty }.joined(separator: " · ")
+            let text = status
             return PeerInfoScreenData(
                 peer: peer,
                 chatPeer: peer,
@@ -100,7 +99,7 @@ extension PeerInfoScreenNode {
             }, action: { [weak controller] c, _ in
                 c?.dismiss { if let controller { local.action(controller, .edit) } }
             })),
-            .action(ContextMenuActionItem(text: ru ? "Удалить локальный чат" : "Delete Local Chat", textColor: .destructive, icon: { theme in
+            .action(ContextMenuActionItem(text: ru ? "Удалить переписку" : "Delete Chat", textColor: .destructive, icon: { theme in
                 generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
             }, action: { [weak controller] c, _ in
                 c?.dismiss { if let controller { local.action(controller, .delete) } }

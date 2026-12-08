@@ -51,7 +51,6 @@ func infoItems(data: PeerInfoScreenData?, context: AccountContext, presentationD
         if !chat.username.isEmpty {
             rows.append(PeerInfoScreenLabeledValueItem(id: 3001, label: presentationData.strings.Profile_Username, text: "@" + chat.username, textColor: .accent, action: { _, _ in UIPasteboard.general.string = "@" + chat.username }, requestLayout: { _ in }))
         }
-        rows.append(PeerInfoScreenLabeledValueItem(id: 3003, label: ru ? "Локальный ID" : "Local ID", text: chat.displayId, textColor: .primary, action: nil, requestLayout: { _ in }))
         return [(InfoSection.peerInfo, rows)]
     }
     var currentPeerInfoSection: InfoSection = .peerInfo

@@ -47,27 +47,7 @@ private func localProxySettingsUpdated(_ previous: ProxySettings, id: Int32, ena
     var value = previous
     switch id {
     case 0:
-        value.localWebSocketEnabled = enabled
-        if enabled {
-            value.localWebSocketAutomatic = false
-            value.localWebSocketFallback = false
-            value.enabled = true
-            value.autoConnectOnLaunch = true
-            if value.localWebSocketServer == nil || value.activeServer != value.localWebSocketServer { value.localWebSocketPreviousServer = value.activeServer }
-            if !value.localWebSocketAutomatic || !value.localWebSocketFallback { value.activeServer = nil }
-        } else {
-            if let local = value.localWebSocketServer {
-                value.servers.removeAll { $0 == local }
-                if value.activeServer == local {
-                    if let previous = value.localWebSocketPreviousServer, value.servers.contains(previous) {
-                        value.activeServer = previous
-                    } else { value.activeServer = nil }
-                }
-            }
-            value.localWebSocketServer = nil
-            value.localWebSocketPreviousServer = nil
-            if value.activeServer == nil { value.enabled = false }
-        }
+        value = previous.withUpdatedLocalWebSocketEnabled(enabled)
     case 1:
         value.localWebSocketAutomatic = enabled
         if !enabled && value.localWebSocketEnabled { value.activeServer = value.localWebSocketServer }

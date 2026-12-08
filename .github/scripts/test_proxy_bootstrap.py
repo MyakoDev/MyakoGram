@@ -44,6 +44,8 @@ assert(!disabled.localWebSocketEnabled && !disabled.localWebSocketAutoConnectOnL
         helpers += source[source.index("private func automaticProxyParseServers"):source.index("private func automaticProxySortedAvailableServers")]
         screen = (ROOT / "submodules/SettingsUI/Sources/MyakoGramWebSocketProxyController.swift").read_text(encoding="utf-8")
         helpers += screen[screen.index("private func localProxySettingsUpdated"):screen.index("public func myakoGramWebSocketProxyController")]
+        settings = (ROOT / "submodules/TelegramCore/Sources/SyncCore/SyncCore_ProxySettings.swift").read_text(encoding="utf-8")
+        helpers += settings[settings.index("public extension ProxySettings {"):].replace("public extension ProxySettings", "extension ProxySettings")
         network = (ROOT / "submodules/TelegramCore/Sources/Network/Network.swift").read_text(encoding="utf-8")
         helpers += network[network.index("public enum ConnectionStatus:"):network.index("public func legacy_unarchiveDeprecated")]
         fixture = r"""
