@@ -7,6 +7,7 @@ import TelegramCore
 import AccountContext
 import TelegramPresentationData
 import ContextUI
+import PeerInfoPaneNode
 
 // Supplies the native Telegram profile with device-only data and device-only actions.
 public final class LocalPeerInfoProfile {

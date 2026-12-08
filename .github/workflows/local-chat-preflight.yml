@@ -1,0 +1,46 @@
+name: Check local chat Swift
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - name: Checkout source without submodules
+        uses: actions/checkout@v6
+        with:
+          submodules: false
+          fetch-depth: 16
+          persist-credentials: false
+
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
+          xcodebuild -version
+
+      - name: Parse local chat changes with Apple Swift
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          # Last successful IPA before the local profile changes.
+          baseline = "960306a2bed18adec75afec356959901ec584482"
+          paths = subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=AM", baseline, "HEAD", "--", "submodules/ChatListUI", "submodules/PeerInfoAvatarListNode", "submodules/TelegramUI"], text=True).splitlines()
+          files = [path for path in paths if path.endswith(".swift") and Path(path).is_file()]
+          if not files:
+              raise SystemExit("No local chat Swift sources found")
+          for path in files:
+              subprocess.run(["xcrun", "swiftc", "-frontend", "-parse", "-swift-version", "5", path], check=True, timeout=30)
+          print("Apple Swift parsed", len(files), "changed source files")
+          PY
+
+      - name: Typecheck status module boundary and iPhone editor APIs
+        run: |
+          python3 .github/scripts/test_local_demo_chats.py -v \
+            LocalDemoStoreTests.test_local_profile_status_module_import \
+            LocalDemoEditorTypes.test_iphoneos_editor_types_and_availability

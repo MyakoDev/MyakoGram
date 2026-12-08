@@ -108,6 +108,35 @@ assert(localAccessoryPanelMessage(state: ChatPresentationInterfaceState(subject:
 '''
         self.run_swift(fixture)
 
+    def test_local_profile_status_module_import(self):
+        # Compile the real public type in its owning module, rather than putting
+        # it beside the client: Swift imports are scoped to each source file.
+        source = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoProfile.swift").read_text(encoding="utf-8")
+        pane = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode/Sources/PeerInfoPaneNode.swift").read_text(encoding="utf-8")
+        status = swift_fragment(pane, "public struct PeerInfoStatusData")
+        call = swift_fragment(source, "PeerInfoStatusData(", "(", ")")
+        # Only the unrelated key enum is a fixture. The type and constructor
+        # expression come from production sources; no UIKit/Bazel is needed.
+        provider = "public enum PeerInfoPaneKey: Int32 { case media }\n" + status
+        imports = "\n".join(line for line in source.splitlines() if line in ("import Foundation", "import PeerInfoPaneNode"))
+        client = imports + "\nstruct Chat { let online: Bool? }\nlet chat = Chat(online: true)\nlet text = \"Local Chat\"\nlet status = " + call + "\n"
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            module = directory / "PeerInfoPaneNode.swift"
+            module.write_text(provider, encoding="utf-8")
+            flags = ["-swift-version", "5", "-warnings-as-errors"]
+            result = subprocess.run([SWIFT, "-frontend", "-emit-module", "-module-name", "PeerInfoPaneNode", *flags, str(module), "-o", str(directory / "PeerInfoPaneNode.swiftmodule")], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            main = directory / "main.swift"
+            main.write_text(client, encoding="utf-8")
+            command = [SWIFT, "-frontend", "-typecheck", *flags, "-I", temp, str(main)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            main.write_text(client.replace("import PeerInfoPaneNode", ""), encoding="utf-8")
+            missing_import = subprocess.run(command, capture_output=True, text=True, timeout=60)
+            self.assertNotEqual(missing_import.returncode, 0)
+            self.assertIn("cannot find 'PeerInfoStatusData' in scope", missing_import.stderr)
+
     def test_persistence_identity_replies_media_and_complete_deletion(self):
         self.run_swift(r'''
 let fm = FileManager.default
