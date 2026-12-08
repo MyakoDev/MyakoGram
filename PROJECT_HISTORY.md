@@ -860,3 +860,6 @@ API подтвердил success №29 https://github.com/MyakoDev/MyakoGram/act
 - `PROJECT_HISTORY.md`
 
 Чужие изменения LottieCpp/dav1d, icon.png и файл с именем `") {` сохранены и не входят в коммит.
+
+
+Изменения отправлены в 97d81e81b46c58749ef449a3cf8fae5217fab678. Единственный короткий preflight текущего UI-этапа принят HTTP 204: №3 https://github.com/MyakoDev/MyakoGram/actions/runs/48080798576 с этим точным head_sha завершился success за 125 секунд. Xcode 26.2 успешно разобрал 26 изменённых Swift-исходников относительно №27; прошли весь набор local_demo_chats (включая verified roundtrip, реальный PeerInfoStatusData module boundary и iPhoneOS SDK typecheck редактора/островка) и оба теста proxy_bootstrap с общим перенесённым переходом настроек. Синтаксическая проверка AuthorizationUI/TelegramUI не является полной компиляцией их зависимостей. Новая полная сборка IPA не отправлялась; на физическом iPhone новые изменения ещё не проверены. Стабильный тег повторно подтверждён без изменения: proxy-stable-v1 → 6dd55f04a6212bc66c572195cff0b534130f46c1. Документационная запись публикуется отдельно и не запускает сборку.
