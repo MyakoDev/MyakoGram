@@ -74,6 +74,8 @@ assert(owner.alert!.text.contains("fictional") && owner.alert!.text.contains("fr
 owner.alert!.actions[0].action()
 assert(editorOpened == 1)
 '''
+        save = swift_fragment(editor, "try store.update { chats in")
+        fixture += "\nlet store = try LocalDemoStore(directory: root)\nvar chat = LocalDemoChat()\nchat.firstName = \"Profile\"\nvar create = false\nvar saved = false\n" + save + "\nassert(!saved && store.chats.isEmpty)\ncreate = true\n" + save + "\nassert(saved && store.chats.count == 1)\ntry store.update { $0.removeAll() }\ncreate = false; saved = false\n" + save + "\nassert(!saved && store.chats.isEmpty)\n"
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "main.swift"
             path.write_text(fixture, encoding="utf-8")
