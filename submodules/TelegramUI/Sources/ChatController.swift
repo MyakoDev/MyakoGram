@@ -2263,6 +2263,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let strongSelf = self else {
                 return false
             }
+            // Incoming stickers have their own isolated enqueue; every normal
+            // keyboard/pack send belongs to the account, even after a cancelled draft.
+            strongSelf.localChatContents?.sendingOutgoing = true
             
             if let _ = strongSelf.presentationInterfaceState.slowmodeState, strongSelf.presentationInterfaceState.subject != .scheduledMessages {
                 if let sourceView, let sourceRect {
