@@ -13,6 +13,7 @@ func localChatIncomingTimer(_ controller: ChatControllerImpl) {
     let send: (Date) -> Void = { [weak controller, weak contents] date in
         guard let controller, let contents, contents.chat?.blocked != true else { return }
         contents.sendingOutgoing = false
+        localChatEnableNotifications(contents)
         controller.chatDisplayNode.sendCurrentMessage(scheduleTime: Int32(clamping: Int64(max(Date().addingTimeInterval(1).timeIntervalSince1970, date.timeIntervalSince1970))))
     }
     let choices: [(TimeInterval, String)] = [(5, ru ? "Через 5 секунд" : "In 5 seconds"), (30, ru ? "Через 30 секунд" : "In 30 seconds"), (60, ru ? "Через минуту" : "In a minute"), (300, ru ? "Через 5 минут" : "In 5 minutes")]

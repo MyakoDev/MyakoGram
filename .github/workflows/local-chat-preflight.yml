@@ -43,4 +43,5 @@ jobs:
         run: |
           python3 .github/scripts/test_local_demo_chats.py -v
           python3 .github/scripts/test_local_chat_consent.py -v
+          python3 .github/scripts/test_message_archive.py -v
           python3 .github/scripts/test_proxy_bootstrap.py -v

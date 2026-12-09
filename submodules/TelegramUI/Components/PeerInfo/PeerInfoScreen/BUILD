@@ -164,6 +164,7 @@ swift_library(
         "//submodules/TelegramUI/Components/PeerInfo/PeerInfoRatingComponent",
         "//submodules/TelegramUI/Components/PeerInfo/ProfileLevelInfoScreen",
         "//submodules/TelegramUI/Components/TabSelectorComponent",
+        "//submodules/TelegramUI/Components/PeerInfo/CollectionTabItemComponent",
         "//submodules/TelegramUI/Components/BottomButtonPanelComponent",
         "//submodules/TelegramUI/Components/MarqueeComponent",
         "//submodules/TelegramUI/Components/MediaManager/PeerMessagesMediaPlaylist",

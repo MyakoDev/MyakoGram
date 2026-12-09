@@ -1234,6 +1234,7 @@ public protocol ChatLocalContentsProtocol: ChatCustomContentsProtocol {
     var localPeer: TelegramUser { get }
     var localStatusText: String { get }
     var profileUpdates: Signal<Void, NoError> { get }
+    func sendIncomingSticker(_ file: TelegramMediaFile)
     func openLocalProfile()
 }
 

@@ -3950,7 +3950,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             interaction: ChatEntityKeyboardInputNode.Interaction(chatControllerInteraction: self.controllerInteraction, panelInteraction: interfaceInteraction),
             chatPeerId: peerId,
             stateContext: self.inputMediaNodeStateContext,
-            displayBottomPanel: self.chatPresentationInterfaceState.focusedPollAddOptionMessageId == nil
+            displayBottomPanel: self.chatPresentationInterfaceState.focusedPollAddOptionMessageId == nil,
+            localContents: { if case let .customChatContents(contents) = self.chatPresentationInterfaceState.subject { return contents as? ChatLocalContentsProtocol }; return nil }()
         )
         self.openStickersBeginWithEmoji = false
         

@@ -12,6 +12,7 @@ import PeerInfoPaneNode
 import ComponentFlow
 import GiftItemComponent
 import TabSelectorComponent
+import CollectionTabItemComponent
 
 // The native container moves its child above the tab origin by topInset.
 // Only paint the content below that inset so profile actions remain visible.
@@ -31,6 +32,7 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
     private let empty = UILabel()
     private var cards: [UUID: ComponentView<Empty>] = [:]
     private var mediaButtons: [Int32: LocalProfileMediaButton] = [:]
+    private var publicationButtons: [Int32: LocalProfileMediaButton] = [:]
     private var snapshots: [(LocalDemoGift, ProfileGiftsContext.State.StarGift)] = []
     private var selectedCollection: Int32 = 0
     private let changed = MetaDisposable()
@@ -85,7 +87,10 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
             let collections = chat.giftCollections ?? []
             if selectedCollection != 0 && !collections.contains(where: { $0.id == selectedCollection }) { selectedCollection = 0 }
             var tabs = [TabSelectorComponent.Item(id: AnyHashable(Int32(0)), title: data.strings.PeerInfo_Gifts_Collections_All)]
-            tabs += collections.map { TabSelectorComponent.Item(id: AnyHashable($0.id), title: $0.title) }
+            tabs += collections.map { collection in
+                let icon = collection.iconData.flatMap { PostboxDecoder(buffer: MemoryBuffer(data: $0)).decodeRootObject() as? TelegramMediaFile }
+                return TabSelectorComponent.Item(id: AnyHashable(collection.id), content: .component(AnyComponent(CollectionTabItemComponent(context: context, icon: icon.map { .collection($0) }, title: collection.title, theme: data.theme))))
+            }
             let selectorSize = selector.update(transition: .immediate, component: AnyComponent(TabSelectorComponent(context: context, colors: TabSelectorComponent.Colors(foreground: data.theme.list.itemPrimaryTextColor, selection: data.theme.list.itemSecondaryTextColor.withMultipliedAlpha(0.15), simple: true), theme: data.theme, customLayout: TabSelectorComponent.CustomLayout(font: Font.medium(15), height: 34), items: tabs, selectedId: AnyHashable(selectedCollection), setSelectedId: { [weak self] id in
                 guard let self, let value = id.base as? Int32 else { return }
                 self.selectedCollection = value; self.scroll.contentOffset = .zero; self.layoutContents()
@@ -119,6 +124,37 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
             let status = PeerInfoStatusData(text: data.strings.SharedMedia_GiftCount(Int32(snapshots.count)), isActivity: true, key: .gifts)
             if status != lastStatus { lastStatus = status; statusValue.set(.single(status)) }
 
+        } else if key == .stories {
+            let values = chat.publications ?? []
+            var valid = Set<Int32>()
+            let visible = scroll.bounds.insetBy(dx: 0, dy: -200)
+            let height = floor(width * 1.4)
+            for (index, item) in values.enumerated() {
+                let frame = CGRect(x: inset + CGFloat(index % 3) * (width + 8), y: y + CGFloat(index / 3) * (height + 8), width: width, height: height)
+                guard visible.intersects(frame) else { continue }
+                valid.insert(item.id)
+                let button: LocalProfileMediaButton
+                if let current = publicationButtons[item.id] { button = current }
+                else {
+                    button = LocalProfileMediaButton(); publicationButtons[item.id] = button; scroll.addSubview(button)
+                    if let url = try? profile.store.file(item.thumbnail) { button.setImage(UIImage(contentsOfFile: url.path), for: .normal) }
+                }
+                button.frame = frame; button.layer.cornerRadius = 4; button.clipsToBounds = true
+                button.backgroundColor = data.theme.list.itemBlocksBackgroundColor
+                button.setTitleColor(.white, for: .normal)
+                if let duration = item.videoDuration {
+                    let seconds = max(0, Int(duration.isFinite ? min(duration, 86400) : 0))
+                    button.setTitle(String(format: "%d:%02d", seconds / 60, seconds % 60), for: .normal)
+                    button.titleLabel?.font = Font.semibold(12)
+                    button.titleLabel?.layer.shadowColor = UIColor.black.cgColor
+                    button.titleLabel?.layer.shadowOpacity = 0.9
+                    button.titleLabel?.layer.shadowRadius = 2
+                    button.contentVerticalAlignment = .bottom; button.contentHorizontalAlignment = .right
+                }
+            }
+            for id in Array(publicationButtons.keys) where !valid.contains(id) { publicationButtons.removeValue(forKey: id)?.removeFromSuperview() }
+            y += CGFloat((values.count + 2) / 3) * (height + 8)
+            empty.isHidden = !values.isEmpty; empty.text = ru ? "Нет публикаций" : "No posts"
         } else {
             let messages = profile.store.messages(chat).filter { key == .savedMessages ? $0.tags.contains(.pinned) : $0.media.contains(where: { $0 is TelegramMediaImage || ($0 as? TelegramMediaFile)?.isVideo == true }) }
             var valid = Set<Int32>()
@@ -182,5 +218,15 @@ private final class LocalProfileMediaButton: UIButton {
     var action: (() -> Void)?
     init() { super.init(frame: .zero); addTarget(self, action: #selector(pressed), for: .touchUpInside); imageView?.contentMode = .scaleAspectFill; titleLabel?.font = UIFont.systemFont(ofSize: 15); titleLabel?.numberOfLines = 2 }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if image(for: .normal) != nil {
+            imageView?.frame = bounds
+            if contentVerticalAlignment == .bottom {
+                titleLabel?.frame = CGRect(x: 4, y: max(0, bounds.height - 24), width: max(0, bounds.width - 8), height: 20)
+                titleLabel?.textAlignment = .right
+            }
+        }
+    }
     @objc private func pressed() { action?() }
 }

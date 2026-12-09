@@ -25,6 +25,7 @@ final class LocalChatContents: ChatLocalContentsProtocol {
     var chat: LocalDemoChat? { store.chats.first { $0.id == id } }
     var localPeer: TelegramUser { store.localPeer(chat ?? LocalDemoChat()) }
     var titlePresence: TelegramUserPresence {
+        if chat?.blockedByPeer == true { return TelegramUserPresence(status: .none, lastActivity: 0) }
         if chat?.online == true { return TelegramUserPresence(status: .present(until: Int32.max), lastActivity: 0) }
         if let date = chat?.lastSeen {
             let timestamp = Int32(clamping: Int64(date.timeIntervalSince1970))
@@ -33,7 +34,7 @@ final class LocalChatContents: ChatLocalContentsProtocol {
         return TelegramUserPresence(status: .recently(isHidden: false), lastActivity: 0)
     }
     var customTitleSubtitle: String? {
-        guard let chat, chat.online != true, chat.lastSeen == nil, !chat.status.isEmpty else { return nil }
+        guard let chat, chat.blockedByPeer != true, chat.online != true, chat.lastSeen == nil, !chat.status.isEmpty else { return nil }
         return chat.status
     }
     var localStatusText: String {
@@ -54,6 +55,10 @@ final class LocalChatContents: ChatLocalContentsProtocol {
     func message(_ messageId: MessageId) -> Message? { chat.flatMap { renderedMessages($0).first { $0.id == messageId } } }
     func observe(_ disposable: Disposable) { disposables.add(disposable) }
     func openLocalProfile() { openProfile?() }
+    func sendIncomingSticker(_ file: TelegramMediaFile) {
+        sendingOutgoing = false
+        enqueueMessages(messages: [.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])])
+    }
     var historyView: Signal<(MessageHistoryView, ViewUpdateType), NoError> {
         var first = true
         return store.updates |> deliverOnMainQueue |> map { [weak self] _ in
@@ -83,11 +88,14 @@ final class LocalChatContents: ChatLocalContentsProtocol {
         }
     }
     func enqueueMessages(messages: [EnqueueMessage]) {
-        guard chat?.blocked != true else { return }
         let outgoing = sendingOutgoing
+        sendingOutgoing = true
+        guard chat?.blocked != true else { return }
         for message in messages {
             guard case let .message(text, attributes, inlineStickers, mediaReference, _, replyTo, _, _, _, _) = message else { continue }
             var record = LocalDemoMessage(); record.text = text; record.outgoing = outgoing
+            if !outgoing { record.read = store.activeChatId == id }
+            if outgoing, chat?.blockedByPeer == true { record.read = false }
             if !outgoing, let schedule = attributes.compactMap({ $0 as? OutgoingScheduleInfoMessageAttribute }).first {
                 record.scheduledAt = Date(timeIntervalSince1970: TimeInterval(schedule.scheduleTime))
                 record.date = record.scheduledAt!; record.read = false
@@ -247,6 +255,13 @@ func localChatController(context: AccountContext, store: LocalDemoStore, id: UUI
     }
     contents.observe((contents.profileUpdates |> deliverOnMainQueue).start(next: { _ in updateAppearance() }))
     contents.observe((controller.ready.get() |> filter { $0 } |> take(1) |> deliverOnMainQueue).start(next: { _ in updateAppearance() }))
+    let background = NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak contents] _ in
+        if let contents, contents.store.activeChatId == contents.id { contents.store.setActiveChat(nil) }
+    }
+    let foreground = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak controller, weak contents] _ in
+        if let controller, let contents, controller.navigationController?.topViewController === controller { contents.store.setActiveChat(contents.id) }
+    }
+    contents.observe(ActionDisposable { NotificationCenter.default.removeObserver(background); NotificationCenter.default.removeObserver(foreground) })
     contents.scheduleIncomingMessage = { [weak controller] in if let controller { localChatIncomingTimer(controller) } }
     contents.openProfile = { [weak controller, weak contents] in if let contents { controller?.push(localChatProfileController(context: context, contents: contents)) } }
     contents.reportError = { [weak controller] in

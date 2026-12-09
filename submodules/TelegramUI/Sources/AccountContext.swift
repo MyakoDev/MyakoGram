@@ -110,6 +110,7 @@ private final class DeviceSpecificContactImportContexts {
 }
 
 public final class AccountContextImpl: AccountContext {
+    private var localChatNotifications: LocalChatNotifications?
     public let sharedContextImpl: SharedAccountContextImpl
     public var sharedContext: SharedAccountContext {
         return self.sharedContextImpl
@@ -500,6 +501,9 @@ public final class AccountContextImpl: AccountContext {
             }
             (self.animationRenderer as? DCTMultiAnimationRendererImpl)?.useYuvA = settings.compressedEmojiCache
         })
+        if !temp, let store = try? localChatStore(self) {
+            self.localChatNotifications = LocalChatNotifications(context: self, store: store)
+        }
     }
     
     deinit {

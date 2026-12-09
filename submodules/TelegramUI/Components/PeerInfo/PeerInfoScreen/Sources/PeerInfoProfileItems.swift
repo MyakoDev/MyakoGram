@@ -51,6 +51,8 @@ func infoItems(data: PeerInfoScreenData?, context: AccountContext, presentationD
         if !chat.username.isEmpty {
             rows.append(PeerInfoScreenLabeledValueItem(id: 3001, label: presentationData.strings.Profile_Username, text: "@" + chat.username, textColor: .accent, action: { _, _ in UIPasteboard.general.string = "@" + chat.username }, requestLayout: { _ in }))
         }
+        let displayId = chat.displayId.isEmpty ? String(LocalDemoStore.peerValue(chat.id)) : chat.displayId
+        rows.append(PeerInfoScreenLabeledValueItem(id: 3010, label: "ID", text: displayId, textColor: .primary, action: { _, _ in UIPasteboard.general.string = displayId }, requestLayout: { _ in }))
         if let birthdayData = chat.birthdayData, let birthday = try? JSONDecoder().decode(TelegramBirthday.self, from: birthdayData) {
             rows.append(PeerInfoScreenLabeledValueItem(id: 3003, context: context, label: presentationData.strings.UserInfo_Birthday, text: stringForCompactBirthday(birthday, strings: presentationData.strings, showAge: true), textColor: .primary, action: nil, requestLayout: { _ in }))
         }
@@ -63,6 +65,10 @@ func infoItems(data: PeerInfoScreenData?, context: AccountContext, presentationD
     var items: [InfoSection: [PeerInfoScreenItem]] = [:]
     for section in InfoSection.allCases {
         items[section] = []
+    }
+    if let peer = data.peer {
+        let displayId = String(peer.id.id._internalGetInt64Value())
+        items[.peerInfo]!.append(PeerInfoScreenLabeledValueItem(id: 3010, label: "ID", text: displayId, textColor: .primary, action: { _, _ in UIPasteboard.general.string = displayId }, requestLayout: { _ in }))
     }
     
     let bioContextAction: (ASDisplayNode, ContextGesture?, CGPoint?) -> Void = { node, gesture, _ in

@@ -485,7 +485,7 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
         |> distinctUntilChanged
     }
     
-    public init(context: AccountContext, currentInputData: InputData, updatedInputData: Signal<InputData, NoError>, defaultToEmojiTab: Bool, opaqueTopPanelBackground: Bool = false, useOpaqueTheme: Bool = false, interaction: ChatEntityKeyboardInputNode.Interaction?, chatPeerId: PeerId?, stateContext: StateContext?, forceHasPremium: Bool = false, displayBottomPanel: Bool = true) {
+    public init(context: AccountContext, currentInputData: InputData, updatedInputData: Signal<InputData, NoError>, defaultToEmojiTab: Bool, opaqueTopPanelBackground: Bool = false, useOpaqueTheme: Bool = false, interaction: ChatEntityKeyboardInputNode.Interaction?, chatPeerId: PeerId?, stateContext: StateContext?, forceHasPremium: Bool = false, displayBottomPanel: Bool = true, localContents: ChatLocalContentsProtocol? = nil) {
         self.context = context
         self.currentInputData = currentInputData
         self.defaultToEmojiTab = defaultToEmojiTab
@@ -640,6 +640,7 @@ public final class ChatEntityKeyboardInputNode: ChatInputNode {
                     }
                 ),
                 chatPeerId: chatPeerId,
+                localContents: localContents,
                 present: { c, a in
                     interaction.presentGlobalOverlayController(c, a)
                 }
@@ -2769,15 +2770,17 @@ public final class EmojiContentPeekBehaviorImpl: EmojiContentPeekBehavior {
     private let interaction: Interaction?
     private let chatPeerId: EnginePeer.Id?
     private let present: (ViewController, Any?) -> Void
+    private weak var localContents: ChatLocalContentsProtocol?
     
     private var viewRecords: [ViewRecord] = []
     private weak var peekController: PeekController?
     
-    public init(context: AccountContext, forceTheme: PresentationTheme? = nil, interaction: Interaction?, chatPeerId: EnginePeer.Id?, present: @escaping (ViewController, Any?) -> Void) {
+    public init(context: AccountContext, forceTheme: PresentationTheme? = nil, interaction: Interaction?, chatPeerId: EnginePeer.Id?, localContents: ChatLocalContentsProtocol? = nil, present: @escaping (ViewController, Any?) -> Void) {
         self.context = context
         self.forceTheme = forceTheme
         self.interaction = interaction
         self.chatPeerId = chatPeerId
+        self.localContents = localContents
         self.present = present
     }
     
@@ -2945,6 +2948,14 @@ public final class EmojiContentPeekBehaviorImpl: EmojiContentPeekBehavior {
                                 let _ = interaction.sendSticker(fileReference, silentPosting, schedule, query, clearInput, sourceView, sourceRect, sourceLayer, bubbleUpEmojiOrStickersets)
                             }
                             
+                            if let local = strongSelf.localContents, !isLocked {
+                                menuItems.append(.action(ContextMenuActionItem(text: presentationData.strings.baseLanguageCode.hasPrefix("ru") ? "Отправить от имени собеседника" : "Send as Other Person", icon: { theme in
+                                    generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Resend"), color: theme.contextMenu.primaryColor)
+                                }, action: { _, f in
+                                    local.sendIncomingSticker(file)
+                                    f(.default)
+                                })))
+                            }
                             if let chatPeerId = strongSelf.chatPeerId, !isLocked {
                                 if chatPeerId != strongSelf.context.account.peerId && chatPeerId.namespace != Namespaces.Peer.SecretChat  {
                                     menuItems.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_SendMessage_SendSilently, icon: { theme in

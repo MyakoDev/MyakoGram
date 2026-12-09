@@ -74,6 +74,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
     let importStatus = ValuePromise("", ignoreRepeated: true)
     weak var controller: ItemListController?
     var picker: LocalChatAssetPicker?
+    var includePublications = false
     let actions = LocalProfileActions(context: context, store: store)
     let files = LocalProfileFiles(store: store)
     func showError() {
@@ -81,8 +82,15 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
         controller?.present(textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Не удалось сохранить данные. Проверьте свободное место." : "Could not save data. Check available storage.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root))
     }
     func change(_ f: (inout LocalDemoChat) -> Void) { let updated = draft.modify { current in var next = current; f(&next); return next }; value.set(updated) }
-    actions.changed = { id, value in let text = String(value.prefix(id == 4 ? 1000 : 256)); change { chat in
-        switch id { case 0: chat.firstName = text; case 1: chat.lastName = text; case 2: chat.username = LocalProfileInput.username(text) ?? text; case 3: chat.displayId = text; case 4: chat.bio = text; case 5: chat.status = text; case 6: chat.online = text == "1"; case 7: chat.premium = text == "1"; case 8: chat.verified = text == "1"; default: break }
+    actions.changed = { id, value in
+        if id == 9 {
+            includePublications = value == "1"
+            let ru = context.sharedContext.currentPresentationData.with { $0.strings.baseLanguageCode.hasPrefix("ru") }
+            importStatus.set(includePublications ? (ru ? "Публикации будут скопированы с разрешения автора." : "Publications will be copied with the author’s permission.") : "")
+            return
+        }
+        let text = String(value.prefix(id == 4 ? 1000 : 256)); change { chat in
+        switch id { case 0: chat.firstName = text; case 1: chat.lastName = text; case 2: chat.username = LocalProfileInput.username(text) ?? text; case 3: chat.displayId = text; case 4: chat.bio = text; case 5: chat.status = text; case 6: chat.online = text == "1"; case 7: chat.premium = text == "1"; case 8: chat.verified = text == "1"; case 21: chat.notificationsEnabled = text == "1"; default: break }
     } }
     actions.action = { [weak actions] id in
         guard let controller, let actions else { return }
@@ -112,7 +120,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
         case 11:
             let selected = draft.with { $0.emojiStatusId }
             let source = controller.navigationBar?.view ?? controller.displayNode.view
-            let selection = EmojiStatusSelectionController(context: context, mode: .customStatusSelection(completion: { file, _ in change { $0.emojiStatusId = file?.fileId.id } }), sourceView: source, emojiContent: EmojiPagerContentComponent.emojiInputData(context: context, animationCache: context.animationCache, animationRenderer: context.animationRenderer, isStandalone: false, subject: .channelStatus, hasTrending: false, topReactionItems: [], areUnicodeEmojiEnabled: false, areCustomEmojiEnabled: true, chatPeerId: context.account.peerId, selectedItems: Set(selected.map { [MediaId(namespace: Namespaces.Media.CloudFile, id: $0)] } ?? [])), currentSelection: selected, destinationItemView: { nil })
+            let selection = EmojiStatusSelectionController(context: context, mode: .customStatusSelection(completion: { file, _ in change { $0.emojiStatusId = file?.fileId.id; $0.emojiStatusData = nil } }), sourceView: source, emojiContent: EmojiPagerContentComponent.emojiInputData(context: context, animationCache: context.animationCache, animationRenderer: context.animationRenderer, isStandalone: false, subject: .channelStatus, hasTrending: false, topReactionItems: [], areUnicodeEmojiEnabled: false, areCustomEmojiEnabled: true, chatPeerId: context.account.peerId, selectedItems: Set(selected.map { [MediaId(namespace: Namespaces.Media.CloudFile, id: $0)] } ?? [])), currentSelection: selected, destinationItemView: { nil })
             controller.present(selection, in: .window(.root))
         case 12:
             let colors: [UInt32] = [0xA855F7, 0xDCEBFE, 0x1D223F, 0xDCEB92, 0xFFD8E1, 0x1F361F]
@@ -137,8 +145,8 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
                 controller.present(textAlertController(context: context, title: nil, text: ru ? "Введите username человека или ссылку t.me в поле Username." : "Enter a person's username or t.me link in the Username field.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root)); return
             }
             importStatus.set(ru ? "Загрузка публичного профиля…" : "Loading public profile…")
-            let importer = LocalChatProfileImport(context: context); actions.importer = importer
-            importer.start(username: username) { [weak controller, weak actions] profile, avatar, partial, avatarDone in
+            let importer = LocalChatProfileImport(context: context, store: store, keepFile: { files.tokens.append($0) }); actions.importer = importer
+            importer.start(username: username, includePublications: includePublications) { [weak controller, weak actions] profile, avatar, partial, avatarDone in
                 guard controller != nil, let actions else { return }
                 actions.importer = nil
                 guard var profile else { importStatus.set(ru ? "Профиль недоступен. Проверьте username и соединение." : "Profile unavailable. Check the username and connection."); return }
@@ -147,7 +155,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
                     files.tokens.append(token); profile.avatar = token
                 } else if !avatarDone { profile.avatar = draft.with { $0.avatar } }
                 change { $0.applyPublicProfile(profile) }
-                importStatus.set(partial ? (ru ? "Профиль скопирован. Подарки или фото могли загрузиться не полностью; можно повторить импорт." : "Profile copied. Gifts or photo may be incomplete; you can retry the import.") : (ru ? "Публичный профиль скопирован. Изменения сохранятся после нажатия «Готово»." : "Public profile copied. Tap Done to save changes."))
+                importStatus.set(partial ? (ru ? "Профиль скопирован. Подарки, фото или публикации могли загрузиться не полностью; можно повторить импорт." : "Profile copied. Gifts, photo or publications may be incomplete; you can retry the import.") : (ru ? "Публичный профиль скопирован. Изменения сохранятся после нажатия «Готово»." : "Public profile copied. Tap Done to save changes."))
             }
         case 18:
             controller.push(localChatGiftPicker(context: context, store: store, selected: { gift in change { $0.addGift(gift) } }))
@@ -180,7 +188,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
             do {
                 var saved = false
                 try store.update { chats in
-                    if let index = chats.firstIndex(where: { $0.id == chat.id }) { var updated = chat; updated.messages = chats[index].messages; chats[index] = updated; saved = true }
+                    if let index = chats.firstIndex(where: { $0.id == chat.id }) { var updated = chat; updated.messages = chats[index].messages; updated.blockedByPeer = chats[index].blockedByPeer; updated.scheduledPeerBlockAt = chats[index].scheduledPeerBlockAt; chats[index] = updated; saved = true }
                     else if create { chats.append(chat); saved = true }
                 }
                 guard saved else { throw CocoaError(.fileNoSuchFile) }
@@ -188,7 +196,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
             }
             catch { controller?.present(textAlertController(context: context, title: nil, text: ru ? "Не удалось сохранить переписку" : "Could not save chat", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root)) }
         })
-        let entries: [LocalProfileEntry] = [.header(chat, true), .text(1, ru ? "Профиль и сообщения хранятся только на этом устройстве." : "The profile and messages stay on this device."), .field(2, "Username", chat.username, false), .field(3, ru ? "ID" : "ID", chat.displayId, false), .field(4, ru ? "Описание" : "About", chat.bio, true), .field(5, ru ? "Статус" : "Status", chat.status, false), .toggle(6, ru ? "В сети" : "Online", chat.online == true), .toggle(7, ru ? "Premium" : "Premium", chat.premium == true), .toggle(8, ru ? "Значок верификации" : "Verified Badge", chat.verified == true), .action(11, ru ? "Emoji-статус" : "Emoji Status", chat.emojiStatusId == nil ? "" : "✓"), .action(12, ru ? "Фон переписки" : "Chat Wallpaper", ""), .action(13, ru ? "Цвет профиля" : "Profile Color", ""), .action(14, ru ? "Последнее посещение" : "Last Seen", chat.lastSeen.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short) } ?? ""), .action(15, ru ? "Фон из галереи" : "Wallpaper from Photos", ""), .action(16, ru ? "Сбросить фон" : "Reset Wallpaper", ""), .action(17, ru ? "Импортировать профиль по username" : "Import Profile by Username", ""), .action(18, ru ? "Добавить подарок" : "Add Gift", "\(chat.gifts?.count ?? 0)"), .text(19, status.isEmpty ? (ru ? "Импорт получает только публичные данные. ID сохраняется как подпись профиля; сообщения остаются на устройстве." : "Import reads public data only. ID is display metadata; messages stay on this device.") : status), .action(20, ru ? "Предварительный просмотр" : "Preview", "")] .sorted()
+        let entries: [LocalProfileEntry] = [.header(chat, true), .text(1, ru ? "Профиль и сообщения хранятся только на этом устройстве." : "The profile and messages stay on this device."), .field(2, "Username", chat.username, false), .field(3, ru ? "ID" : "ID", chat.displayId, false), .field(4, ru ? "Описание" : "About", chat.bio, true), .field(5, ru ? "Статус" : "Status", chat.status, false), .toggle(6, ru ? "В сети" : "Online", chat.online == true), .toggle(7, ru ? "Premium" : "Premium", chat.premium == true), .toggle(8, ru ? "Значок верификации" : "Verified Badge", chat.verified == true), .action(11, ru ? "Emoji-статус" : "Emoji Status", chat.emojiStatusId == nil ? "" : "✓"), .action(12, ru ? "Фон переписки" : "Chat Wallpaper", ""), .action(13, ru ? "Цвет профиля" : "Profile Color", ""), .action(14, ru ? "Последнее посещение" : "Last Seen", chat.lastSeen.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short) } ?? ""), .action(15, ru ? "Фон из галереи" : "Wallpaper from Photos", ""), .action(16, ru ? "Сбросить фон" : "Reset Wallpaper", ""), .toggle(9, ru ? "Есть разрешение автора на копирование публикаций" : "I have the author’s permission to copy publications", includePublications), .action(17, ru ? "Импортировать профиль по username" : "Import Profile by Username", ""), .action(18, ru ? "Добавить подарок" : "Add Gift", "\(chat.gifts?.count ?? 0)"), .text(19, status.isEmpty ? (ru ? "Импорт получает только публичные данные. ID сохраняется как подпись профиля; сообщения остаются на устройстве." : "Import reads public data only. ID is display metadata; messages stay on this device.") : status), .action(20, ru ? "Предварительный просмотр" : "Preview", ""), .toggle(21, ru ? "Уведомления о сообщениях по таймеру" : "Timer Message Notifications", chat.notificationsEnabled == true)] .sorted()
         return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(create ? (ru ? "Новая переписка" : "New Conversation") : (ru ? "Редактировать профиль" : "Edit Profile")), leftNavigationButton: nil, rightNavigationButton: done, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks), actions))
     }
     let result = ItemListController(context: context, state: signal)
@@ -222,6 +230,8 @@ func localChatProfileController(context: AccountContext, contents: LocalChatCont
             controller.push(screen)
         case .contact:
             contents.update { $0.isContact = $0.isContact != true }
+        case .peerBlock:
+            localChatPeerBlockTimer(context: context, contents: contents, controller: controller)
         case .block:
             let data = context.sharedContext.currentPresentationData.with { $0 }
             let ru = data.strings.baseLanguageCode.hasPrefix("ru")

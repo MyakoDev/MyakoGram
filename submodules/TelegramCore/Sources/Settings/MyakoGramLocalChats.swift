@@ -59,7 +59,17 @@ public enum LocalProfileInput {
 public struct LocalDemoGiftCollection: Codable, Equatable {
     public var id: Int32
     public var title: String
+    public var iconData: Data?
     public init(id: Int32, title: String) { self.id = id; self.title = title }
+}
+public struct LocalDemoPublication: Codable, Equatable {
+    public var id: Int32
+    public var thumbnail: String
+    public var timestamp: Int32
+    public var videoDuration: Double?
+    public init(id: Int32, thumbnail: String, timestamp: Int32, videoDuration: Double?) {
+        self.id = id; self.thumbnail = thumbnail; self.timestamp = timestamp; self.videoDuration = videoDuration
+    }
 }
 public struct LocalDemoChat: Codable, Equatable {
     public init() {}
@@ -77,17 +87,28 @@ public struct LocalDemoChat: Codable, Equatable {
     public var premium: Bool?
     public var verified: Bool?
     public var emojiStatusId: Int64?
+    public var emojiStatusData: Data?
+    public var nameColor: Int32?
+    public var collectibleColorData: Data?
+    public var backgroundEmojiId: Int64?
+    public var profileBackgroundEmojiId: Int64?
     public var profileColor: Int32?
     public var wallpaperData: Data?
     public var wallpaperImage: String?
     public var isContact: Bool?
     public var blocked: Bool?
+    public var blockedByPeer: Bool?
+    public var scheduledPeerBlockAt: Date?
     public var gifts: [LocalDemoGift]?
     public var giftCollections: [LocalDemoGiftCollection]?
     public var birthdayData: Data?
+    public var publications: [LocalDemoPublication]?
+    public var publicationsFirst: Bool?
     public var muted: Bool?
+    public var notificationsEnabled: Bool?
     public var messages: [LocalDemoMessage] = []
     public var visibleMessages: [LocalDemoMessage] { messages.filter { $0.scheduledAt == nil } }
+    public var unreadCount: Int { visibleMessages.filter { !$0.outgoing && !$0.read }.count }
     public mutating func setBlocked(_ value: Bool) {
         blocked = value
         if value { messages.removeAll { $0.scheduledAt != nil && !$0.outgoing } }
@@ -97,9 +118,13 @@ public struct LocalDemoChat: Codable, Equatable {
         displayId = source.displayId; bio = source.bio; status = source.status; avatar = source.avatar
         online = source.online; lastSeen = source.lastSeen; premium = source.premium; verified = source.verified
         emojiStatusId = source.emojiStatusId; profileColor = source.profileColor
+        emojiStatusData = source.emojiStatusData; nameColor = source.nameColor
+        collectibleColorData = source.collectibleColorData
+        backgroundEmojiId = source.backgroundEmojiId; profileBackgroundEmojiId = source.profileBackgroundEmojiId
         birthdayData = source.birthdayData
         if let values = source.gifts { gifts = values }
         if let values = source.giftCollections { giftCollections = values }
+        if let values = source.publications { publications = values; publicationsFirst = source.publicationsFirst }
     }
     public mutating func addGift(_ gift: LocalDemoGift) {
         var values = gifts ?? []
@@ -129,6 +154,18 @@ public final class LocalDemoStore: NSObject {
     private let directory: URL
     private let fm = FileManager.default
     private var deliveryTimer: DispatchSourceTimer?
+    public private(set) var activeChatId: UUID?
+    public func setActiveChat(_ id: UUID?) {
+        lock.lock(); defer { lock.unlock() }
+        activeChatId = id
+        guard let id, document.chats.contains(where: { $0.id == id && $0.unreadCount > 0 }) else { return }
+        try? update { chats in
+            guard let index = chats.firstIndex(where: { $0.id == id }) else { return }
+            for j in chats[index].messages.indices where !chats[index].messages[j].outgoing && chats[index].messages[j].scheduledAt == nil {
+                chats[index].messages[j].read = true
+            }
+        }
+    }
     public var removedFile: ((String) -> Void)?
     public static func resourceNumber(_ token: String) -> Int64 {
         let hex = token.components(separatedBy: ".")[0].replacingOccurrences(of: "-", with: "")
@@ -167,14 +204,18 @@ public final class LocalDemoStore: NSObject {
 
     public func deliverScheduledMessages(now: Date = Date()) throws {
         lock.lock(); defer { lock.unlock() }
-        guard document.chats.contains(where: { $0.messages.contains(where: { $0.scheduledAt.map { $0 <= now } ?? false }) }) else { return }
+        guard document.chats.contains(where: { ($0.scheduledPeerBlockAt.map { $0 <= now } ?? false) || $0.messages.contains(where: { $0.scheduledAt.map { $0 <= now } ?? false }) }) else { return }
         try update { chats in
             for i in chats.indices {
+                if let date = chats[i].scheduledPeerBlockAt, date <= now {
+                    chats[i].blockedByPeer = true; chats[i].scheduledPeerBlockAt = nil
+                }
                 if chats[i].blocked == true { chats[i].messages.removeAll { $0.scheduledAt != nil && !$0.outgoing } }
                 for j in chats[i].messages.indices {
                     if let date = chats[i].messages[j].scheduledAt, date <= now {
                         chats[i].messages[j].date = date
                         chats[i].messages[j].scheduledAt = nil
+                        if !chats[i].messages[j].outgoing { chats[i].messages[j].read = chats[i].id == self.activeChatId }
                         chats[i].messages[j].version = (chats[i].messages[j].version ?? 0) &+ 1
                     }
                 }
@@ -186,7 +227,8 @@ public final class LocalDemoStore: NSObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.deliveryTimer?.cancel(); self.deliveryTimer = nil
-            guard let next = self.chats.flatMap({ $0.messages }).compactMap(\.scheduledAt).min() else { return }
+            let chats = self.chats
+            guard let next = (chats.flatMap({ $0.messages }).compactMap(\.scheduledAt) + chats.compactMap(\.scheduledPeerBlockAt)).min() else { return }
             let timer = DispatchSource.makeTimerSource(queue: .main)
             timer.schedule(deadline: .now() + max(retry ? 5 : 0.05, min(60, next.timeIntervalSinceNow)))
             timer.setEventHandler { [weak self] in
@@ -237,7 +279,7 @@ public final class LocalDemoStore: NSObject {
         lock.lock(); defer { lock.unlock() }
         var next = document
         change(&next.chats)
-        guard next.chats.count <= 100, next.chats.allSatisfy({ $0.messages.count <= 5000 && ($0.gifts?.count ?? 0) <= 200 && $0.messages.allSatisfy({ $0.scheduledAt?.timeIntervalSince1970.isFinite ?? true }) }) else { throw CocoaError(.fileWriteOutOfSpace) }
+        guard next.chats.count <= 100, next.chats.allSatisfy({ $0.messages.count <= 5000 && ($0.gifts?.count ?? 0) <= 200 && ($0.publications?.count ?? 0) <= 60 && ($0.scheduledPeerBlockAt?.timeIntervalSince1970.isFinite ?? true) && $0.messages.allSatisfy({ $0.scheduledAt?.timeIntervalSince1970.isFinite ?? true }) }) else { throw CocoaError(.fileWriteOutOfSpace) }
         guard Set(next.chats.map(\.id)).count == next.chats.count,
               Set(next.chats.map { Self.peerValue($0.id) }).count == next.chats.count,
               next.chats.allSatisfy({ Set($0.messages.map(\.id)).count == $0.messages.count }) else { throw CocoaError(.fileWriteInvalidFileName) }
@@ -260,6 +302,7 @@ public final class LocalDemoStore: NSObject {
         referenced.formUnion(reservedFiles)
         referenced.formUnion(document.chats.compactMap(\.wallpaperImage))
         for chat in document.chats {
+            referenced.formUnion((chat.publications ?? []).map(\.thumbnail))
             referenced.formUnion(chat.messages.compactMap(\.attachment))
             for message in chat.messages { referenced.formUnion(message.attachments ?? []) }
         }

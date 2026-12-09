@@ -2678,6 +2678,17 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let value = response.notification.request.content.userInfo["myakoLocalChat"] as? String, let id = UUID(uuidString: value) {
+            DispatchQueue.main.async { [weak self] in
+                defer { completionHandler() }
+                guard let self, let applicationContext = self.contextValue,
+                      response.notification.request.content.userInfo["myakoAccount"] as? String == String(applicationContext.context.account.id.int64),
+                      let store = try? localChatStore(applicationContext.context), store.chats.contains(where: { $0.id == id }) else { return }
+                try? store.deliverScheduledMessages()
+                applicationContext.rootController.pushViewController(localChatController(context: applicationContext.context, store: store, id: id))
+            }
+            return
+        }
         let _ = (accountIdFromNotification(response.notification, sharedContext: self.sharedContextPromise.get())
         |> deliverOnMainQueue).start(next: { accountId in
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
@@ -2866,6 +2877,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     @available(iOS 10.0, *)
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if let value = notification.request.content.userInfo["myakoLocalChat"] as? String, let id = UUID(uuidString: value) {
+            if let context = self.contextValue?.context,
+               notification.request.content.userInfo["myakoAccount"] as? String == String(context.account.id.int64),
+               let store = try? localChatStore(context), store.activeChatId == id {
+                completionHandler([])
+            } else if #available(iOS 14.0, *) { completionHandler([.banner, .list, .sound]) }
+            else { completionHandler([.alert, .sound]) }
+            return
+        }
         let _ = (accountIdFromNotification(notification, sharedContext: self.sharedContextPromise.get())
         |> deliverOnMainQueue).start(next: { accountId in
             if let context = self.contextValue {

@@ -395,6 +395,81 @@ assert(LocalProfileInput.giftSlug("https://t.me/nft/PlushPepe-123") == "PlushPep
 for value in ["http://t.me/nft/Gift-1", "https://t.me.evil/nft/Gift-1", "https://t.me/nft/Gift-1?x=1", "https://t.me:443/nft/Gift-1", "https://t.me/nft/../", "https://t.me/nft/Gift%2D1", "https://t.me/nft/"] { assert(LocalProfileInput.giftSlug(value) == nil, value) }
 ''')
 
+    def test_collectible_status_pattern_and_publications_roundtrip(self):
+        source = (ROOT / "submodules/TelegramCore/Sources/SyncCore/SyncCore_CachedUserData.swift").read_text(encoding="utf-8")
+        status = swift_fragment(source, "public struct PeerEmojiStatus")
+        # Execute the real Codable implementations. FlatBuffers are unrelated to
+        # the isolated JSON snapshot and unavailable in this Foundation fixture.
+        for marker in ("public init(flatBuffersObject:", "public func encodeToFlatBuffers("):
+            while marker in status:
+                status = status.replace(swift_fragment(status, marker), "", 1)
+        fixture = status + r'''
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: root) }
+let store = try LocalDemoStore(directory: root)
+let source = root.appendingPathComponent("source")
+try Data([1, 2, 3]).write(to: source)
+let token = try store.importFile(source, ext: "jpg", reserve: true)
+let status = PeerEmojiStatus(content: .starGift(id: 1, fileId: 2, title: "Gift", slug: "Gift-1", patternFileId: 3, innerColor: 4, outerColor: 5, patternColor: 6, textColor: 7), expirationDate: 123456789)
+var profile = LocalDemoChat()
+profile.emojiStatusData = try JSONEncoder().encode(status)
+profile.profileColor = 3; profile.profileBackgroundEmojiId = 333; profile.backgroundEmojiId = 444
+profile.collectibleColorData = Data([8]); profile.nameColor = 2
+profile.publications = [LocalDemoPublication(id: 7, thumbnail: token, timestamp: 100, videoDuration: 12.5)]
+profile.publicationsFirst = true
+var collection = LocalDemoGiftCollection(id: 1, title: "❤️ Hearts"); collection.iconData = Data([9])
+profile.giftCollections = [collection]
+var chat = LocalDemoChat(); let originalId = chat.id; chat.messages = [LocalDemoMessage()]
+chat.applyPublicProfile(profile)
+assert(chat.id == originalId && chat.messages.count == 1)
+try store.update { $0 = [chat] }; store.releaseFiles([token])
+let reopened = try LocalDemoStore(directory: root)
+let result = reopened.chats[0]
+assert(try JSONDecoder().decode(PeerEmojiStatus.self, from: result.emojiStatusData!) == status)
+assert(result.profileBackgroundEmojiId == 333 && result.backgroundEmojiId == 444)
+assert(result.collectibleColorData == Data([8]) && result.nameColor == 2)
+assert(result.giftCollections![0] == collection)
+assert(result.publicationsFirst == true && result.publications![0].videoDuration == 12.5)
+assert(FileManager.default.fileExists(atPath: try reopened.file(token).path))
+try reopened.update { $0.removeAll() }
+assert(!FileManager.default.fileExists(atPath: try reopened.file(token).path))
+'''
+        # Swift assert's autoclosure does not accept throwing expressions.
+        fixture = fixture.replace('assert(try JSONDecoder().decode(PeerEmojiStatus.self, from: result.emojiStatusData!) == status)', 'let restoredStatus = try JSONDecoder().decode(PeerEmojiStatus.self, from: result.emojiStatusData!)\nassert(restoredStatus == status)')
+        fixture = fixture.replace('assert(FileManager.default.fileExists(atPath: try reopened.file(token).path))', 'let tokenPath = try reopened.file(token).path\nassert(FileManager.default.fileExists(atPath: tokenPath))').replace('assert(!FileManager.default.fileExists(atPath: try reopened.file(token).path))', 'assert(!FileManager.default.fileExists(atPath: tokenPath))')
+        self.run_swift(fixture)
+
+    def test_unread_delivery_and_independent_peer_block_timer(self):
+        self.run_swift(r'''
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: root) }
+let store = try LocalDemoStore(directory: root)
+let future = Date().addingTimeInterval(3600)
+var chat = LocalDemoChat(); chat.notificationsEnabled = true
+var pending = LocalDemoMessage(); pending.outgoing = false; pending.read = false; pending.scheduledAt = future
+chat.messages = [pending]; chat.scheduledPeerBlockAt = future
+try store.update { $0 = [chat] }
+assert(store.chats[0].unreadCount == 0)
+try store.deliverScheduledMessages(now: future)
+assert(store.chats[0].unreadCount == 1 && store.chats[0].blockedByPeer == true)
+assert(store.chats[0].blocked != true && store.chats[0].scheduledPeerBlockAt == nil)
+let once = store.chats; try store.deliverScheduledMessages(now: future.addingTimeInterval(1)); assert(once == store.chats)
+let reopened = try LocalDemoStore(directory: root)
+assert(reopened.chats[0].unreadCount == 1 && reopened.chats[0].blockedByPeer == true)
+store.setActiveChat(chat.id); assert(store.chats[0].unreadCount == 0)
+try store.update { values in
+    var second = pending; second.id = UUID(); second.localIndex = nil
+    values[0].messages.append(second)
+}
+try store.deliverScheduledMessages(now: future)
+assert(store.chats[0].unreadCount == 0)
+store.setActiveChat(nil)
+try store.update { $0[0].scheduledPeerBlockAt = future.addingTimeInterval(100); $0[0].blockedByPeer = false }
+try store.update { $0[0].scheduledPeerBlockAt = nil }
+try store.deliverScheduledMessages(now: future.addingTimeInterval(200))
+assert(store.chats[0].blockedByPeer == false)
+''')
+
     def test_profile_pane_background_does_not_cover_actions(self):
         source = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoPaneNode.swift").read_text(encoding="utf-8")
         fixture = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n"
@@ -483,6 +558,34 @@ assert(!fm.fileExists(atPath: abandonedURL.path))
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("xcrun"), "iPhoneOS SDK requires macOS")
 class LocalDemoEditorTypes(unittest.TestCase):
+    def test_device_notification_apis(self):
+        sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+        source = (ROOT / "submodules/TelegramUI/Sources/LocalChatNotifications.swift").read_text(encoding="utf-8")
+        source = "\n".join(line for line in source.splitlines() if not line.startswith(("import TelegramCore", "import AccountContext", "import SwiftSignalKit")))
+        # Real UserNotifications/UIKit, real store and notification coordinator;
+        # only unrelated account ownership and reactive module are substituted.
+        fixture = r'''
+import Foundation
+final class Disposable { func dispose() {} }
+struct Signal<T> { func start(next: @escaping (T) -> Void) -> Disposable { Disposable() } }
+infix operator |> : AdditionPrecedence
+func |> <T>(signal: Signal<T>, f: (Signal<T>) -> Signal<T>) -> Signal<T> { f(signal) }
+func deliverOnMainQueue<T>(_ signal: Signal<T>) -> Signal<T> { signal }
+extension LocalDemoStore { var updates: Signal<[LocalDemoChat]> { Signal() } }
+struct RecordId { let int64: Int64 }
+struct Account { let id: RecordId }
+final class AccountContext { let account = Account(id: RecordId(int64: 1)) }
+final class LocalChatContents {
+    func update(_ change: (inout LocalDemoChat) -> Void) { var chat = LocalDemoChat(); change(&chat) }
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "Notifications.swift"
+            path.write_text(fixture + source, encoding="utf-8")
+            result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-target", "arm64-apple-ios13.0", "-sdk", sdk,
+                                     str(ROOT / "submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift"), str(path)], capture_output=True, text=True, timeout=90)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_iphoneos_editor_types_and_availability(self):
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
         result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk,

@@ -12,7 +12,7 @@ import TelegramStringFormatting
 
 // Supplies the native Telegram profile with device-only data and device-only actions.
 public final class LocalPeerInfoProfile {
-    public enum Action { case edit, delete, contact, block, addGift, mute, search, call, openMessage(Int32), gift(UUID) }
+    public enum Action { case edit, delete, contact, block, peerBlock, addGift, mute, search, call, openMessage(Int32), gift(UUID) }
     let store: LocalDemoStore
     let id: UUID
     let action: (ViewController, Action) -> Void
@@ -41,13 +41,18 @@ public final class LocalPeerInfoProfile {
             chat.id = self.id
             let peer = self.store.localPeer(chat)
             let presence: TelegramUserPresence
-            if chat.online == true { presence = TelegramUserPresence(status: .present(until: Int32.max), lastActivity: 0) }
+            if chat.blockedByPeer == true { presence = TelegramUserPresence(status: .none, lastActivity: 0) }
+            else if chat.online == true { presence = TelegramUserPresence(status: .present(until: Int32.max), lastActivity: 0) }
             else if let lastSeen = chat.lastSeen {
                 let timestamp = Int32(clamping: Int64(lastSeen.timeIntervalSince1970))
                 presence = TelegramUserPresence(status: .present(until: timestamp), lastActivity: timestamp)
             } else { presence = TelegramUserPresence(status: .recently(isHidden: false), lastActivity: 0) }
             var (text, isActivity) = stringAndActivityForUserPresence(strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, presence: EnginePeer.Presence(presence), relativeTo: Int32(clamping: Int64(Date().timeIntervalSince1970)), expanded: true)
-            if chat.online != true, chat.lastSeen == nil, !chat.status.isEmpty { text = chat.status; isActivity = false }
+            if chat.blockedByPeer != true, chat.online != true, chat.lastSeen == nil, !chat.status.isEmpty { text = chat.status; isActivity = false }
+            var panes: [PeerInfoPaneKey] = [.gifts, .media, .savedMessages]
+            if !(chat.publications ?? []).isEmpty {
+                panes.insert(.stories, at: chat.publicationsFirst == true ? 0 : 1)
+            }
             let data = PeerInfoScreenData(
                 peer: peer,
                 chatPeer: peer,
@@ -58,7 +63,7 @@ public final class LocalPeerInfoProfile {
                 threadNotificationSettings: nil,
                 globalNotificationSettings: nil,
                 isContact: chat.isContact == true,
-                availablePanes: [.gifts, .media, .savedMessages],
+                availablePanes: panes,
                 groupsInCommon: nil,
                 linkedDiscussionPeer: nil,
                 linkedMonoforumPeer: nil,
@@ -114,6 +119,11 @@ extension PeerInfoScreenNode {
                 generateTintedImage(image: UIImage(bundleImageName: "Peer Info/Gifts/AddGift"), color: theme.contextMenu.primaryColor)
             }, action: { [weak controller] c, _ in
                 c?.dismiss { if let controller { local.action(controller, .addGift) } }
+            })),
+            .action(ContextMenuActionItem(text: ru ? "Блокировка со стороны собеседника" : "Blocked by Other Person", icon: { theme in
+                generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Timer"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak controller] c, _ in
+                c?.dismiss { if let controller { local.action(controller, .peerBlock) } }
             })),
             .action(ContextMenuActionItem(text: ru ? "Удалить переписку" : "Delete Chat", textColor: .destructive, icon: { theme in
                 generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)

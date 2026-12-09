@@ -7276,6 +7276,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewDidAppear(animated)
         
         self.didAppear = true
+        if let local = self.localChatContents { local.store.setActiveChat(local.id) }
         
         self.chatDisplayNode.historyNode.experimentalSnapScrollToItem = false
         self.chatDisplayNode.historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
@@ -7745,6 +7746,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if let local = self.localChatContents, local.store.activeChatId == local.id { local.store.setActiveChat(nil) }
         
         if #available(iOS 18.0, *) {
         } else {
