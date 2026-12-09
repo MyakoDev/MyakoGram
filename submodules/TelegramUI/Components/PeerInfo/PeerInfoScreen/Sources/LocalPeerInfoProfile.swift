@@ -110,6 +110,11 @@ extension PeerInfoScreenNode {
             }, action: { [weak controller] c, _ in
                 c?.dismiss { if let controller { local.action(controller, .edit) } }
             })),
+            .action(ContextMenuActionItem(text: ru ? "Добавить подарок" : "Add Gift", icon: { theme in
+                generateTintedImage(image: UIImage(bundleImageName: "Peer Info/Gifts/AddGift"), color: theme.contextMenu.primaryColor)
+            }, action: { [weak controller] c, _ in
+                c?.dismiss { if let controller { local.action(controller, .addGift) } }
+            })),
             .action(ContextMenuActionItem(text: ru ? "Удалить переписку" : "Delete Chat", textColor: .destructive, icon: { theme in
                 generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor)
             }, action: { [weak controller] c, _ in

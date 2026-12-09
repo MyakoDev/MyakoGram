@@ -395,6 +395,26 @@ assert(LocalProfileInput.giftSlug("https://t.me/nft/PlushPepe-123") == "PlushPep
 for value in ["http://t.me/nft/Gift-1", "https://t.me.evil/nft/Gift-1", "https://t.me/nft/Gift-1?x=1", "https://t.me:443/nft/Gift-1", "https://t.me/nft/../", "https://t.me/nft/Gift%2D1", "https://t.me/nft/"] { assert(LocalProfileInput.giftSlug(value) == nil, value) }
 ''')
 
+    def test_profile_pane_background_does_not_cover_actions(self):
+        source = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoPaneNode.swift").read_text(encoding="utf-8")
+        fixture = swift_fragment(source, "private func localPeerInfoPaneBackgroundFrame")
+        fixture += r'''
+// The production tab container positions a child at y = -topInset.
+// Contact/block rows are above the tab origin and must stay unobscured.
+let actions = CGRect(x: 0, y: -120, width: 390, height: 120)
+let insets: [CGFloat] = [0, 40, 120, 240, 400]
+for inset in insets {
+    let frame = localPeerInfoPaneBackgroundFrame(size: CGSize(width: 390, height: 844 + inset), topInset: inset)
+    let painted = frame.offsetBy(dx: 0, dy: -inset)
+    let overlap = painted.intersection(actions)
+    assert(overlap.isNull || overlap.isEmpty, "Pane background hides profile actions")
+    assert(painted.contains(CGPoint(x: 195, y: 100)), "Gift/media background is missing")
+}
+let degenerate = localPeerInfoPaneBackgroundFrame(size: CGSize(width: 390, height: 80), topInset: 120)
+assert(degenerate.height >= 0)
+'''
+        self.run_swift(fixture)
+
     def test_complete_local_search_state_has_no_cloud_page(self):
         source = (ROOT / "submodules/TelegramCore/Sources/TelegramEngine/Messages/SearchMessages.swift").read_text(encoding="utf-8")
         fixture = "struct Message: Equatable { let id: Int; let index: Int }\ntypealias PeerId = Int\ntypealias CombinedPeerReadState = Int\ntypealias MessageId = Int\ntypealias MessageHistoryThreadData = Int\n"

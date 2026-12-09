@@ -12,17 +12,22 @@ import PeerInfoPaneNode
 import ComponentFlow
 import GiftItemComponent
 import TabSelectorComponent
-import ButtonComponent
-import MultilineTextComponent
+
+// The native container moves its child above the tab origin by topInset.
+// Only paint the content below that inset so profile actions remain visible.
+private func localPeerInfoPaneBackgroundFrame(size: CGSize, topInset: CGFloat) -> CGRect {
+    let top = min(max(0.0, topInset), max(0.0, size.height))
+    return CGRect(x: 0.0, y: top, width: size.width, height: max(0.0, size.height - top))
+}
 
 // Uses the native profile's tabs and scrolling contract, with device-only data.
 final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollViewDelegate {
     private let context: AccountContext
     private let profile: LocalPeerInfoProfile
     private let key: PeerInfoPaneKey
+    private let backgroundNode = ASDisplayNode()
     private let scroll = UIScrollView()
     private let selector = ComponentView<Empty>()
-    private let addButton = ComponentView<Empty>()
     private let empty = UILabel()
     private var cards: [UUID: ComponentView<Empty>] = [:]
     private var mediaButtons: [Int32: LocalProfileMediaButton] = [:]
@@ -30,7 +35,7 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
     private var selectedCollection: Int32 = 0
     private let changed = MetaDisposable()
     private let statusValue = Promise<PeerInfoStatusData?>(nil)
-    private var params: (CGSize, CGFloat, CGFloat, CGFloat, CGFloat, PresentationData)?
+    private var params: (CGSize, CGFloat, CGFloat, CGFloat, PresentationData)?
     private let didScroll: () -> Void
     private var lastStatus: PeerInfoStatusData?
     private var newestFirst = false
@@ -42,6 +47,11 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
     init(context: AccountContext, profile: LocalPeerInfoProfile, key: PeerInfoPaneKey, didScroll: @escaping () -> Void) {
         self.context = context; self.profile = profile; self.key = key; self.didScroll = didScroll
         super.init()
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        backgroundNode.isLayerBacked = true
+        self.addSubnode(backgroundNode)
+        scroll.isOpaque = false; scroll.backgroundColor = .clear
         self.view.addSubview(scroll); self.view.addSubview(empty)
         scroll.delegate = self; scroll.alwaysBounceVertical = true
         empty.textAlignment = .center; empty.numberOfLines = 0; empty.font = Font.regular(16)
@@ -53,8 +63,9 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
     }
     deinit { changed.dispose() }
     func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
-        params = (size, topInset, sideInset, bottomInset, visibleHeight, presentationData)
-        backgroundColor = presentationData.theme.list.blocksBackgroundColor
+        params = (size, topInset, sideInset, bottomInset, presentationData)
+        backgroundNode.backgroundColor = presentationData.theme.list.blocksBackgroundColor
+        transition.updateFrame(node: backgroundNode, frame: localPeerInfoPaneBackgroundFrame(size: size, topInset: topInset))
         scroll.frame = CGRect(origin: .zero, size: size)
         if isScrollingLockedAtTop { scroll.contentOffset = .zero }
         scroll.isScrollEnabled = !isScrollingLockedAtTop
@@ -62,7 +73,7 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) { layoutContents(); didScroll() }
     private func layoutContents() {
-        guard let (size, top, side, bottom, visibleHeight, data) = params, let chat = profile.chat else { return }
+        guard let (size, top, side, bottom, data) = params, let chat = profile.chat else { return }
         let inset = side + 16
         let width = floor((size.width - inset * 2 - 16) / 3)
         guard width > 0 else { return }
@@ -107,15 +118,7 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
             empty.isHidden = !values.isEmpty; empty.text = ru ? "Пока нет подарков" : "No gifts yet"
             let status = PeerInfoStatusData(text: data.strings.SharedMedia_GiftCount(Int32(snapshots.count)), isActivity: true, key: .gifts)
             if status != lastStatus { lastStatus = status; statusValue.set(.single(status)) }
-            let buttonSize = addButton.update(transition: .immediate, component: AnyComponent(ButtonComponent(background: ButtonComponent.Background(style: .glass, color: data.theme.list.itemCheckColors.fillColor, foreground: data.theme.list.itemCheckColors.foregroundColor, pressedColor: data.theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.8)), content: AnyComponentWithIdentity(id: "add", component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: ru ? "Добавить подарок" : "Add Gift", font: Font.semibold(17), textColor: data.theme.list.itemCheckColors.foregroundColor))))), isEnabled: true, action: { [weak self] in
-                guard let self, let parent = self.parentController else { return }; self.profile.action(parent, .addGift)
-            })), environment: {}, containerSize: CGSize(width: size.width - inset * 2, height: 52))
-            if let view = addButton.view {
-                if view.superview == nil { self.view.addSubview(view) }
-                view.frame = CGRect(x: inset, y: min(size.height, visibleHeight) - max(bottom, 12) - buttonSize.height, width: buttonSize.width, height: buttonSize.height)
-                view.isHidden = visibleHeight < 110
-            }
-            y += 84
+
         } else {
             let messages = profile.store.messages(chat).filter { key == .savedMessages ? $0.tags.contains(.pinned) : $0.media.contains(where: { $0 is TelegramMediaImage || ($0 as? TelegramMediaFile)?.isVideo == true }) }
             var valid = Set<Int32>()
@@ -149,7 +152,7 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
         if scroll.contentSize != contentSize { scroll.contentSize = contentSize }
     }
     func displaySortMenu() {
-        guard let (_, _, _, _, _, data) = params, let parentController else { return }
+        guard let (_, _, _, _, data) = params, let parentController else { return }
         let ru = data.strings.baseLanguageCode.hasPrefix("ru")
         let sheet = ActionSheetController(presentationData: data)
         sheet.setItemGroups([ActionSheetItemGroup(items: [
