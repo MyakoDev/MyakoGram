@@ -1005,3 +1005,35 @@ ID добавлен копируемой строкой в обычный PeerIn
 
 
 Основной коммит e85686770cbe7277704e29d8a578ba6741e15916 опубликован. Короткий preflight №11 https://github.com/MyakoDev/MyakoGram/actions/runs/48395095579 принят единственным POST HTTP 204 на этом SHA; Apple Swift parse прошёл, нативные тесты на момент записи ещё выполняются. Дополнительный локальный аудит поправил счётчики readState: maxIncomingReadId/maxOutgoingReadId/maxKnownId теперь берутся из реальных стабильных индексов, чтобы не потерять галочки прочтения превью. Штатный sendSticker также явно выбирает исходящее направление в созданной переписке, включая случай отменённого/пустого входящего draft; отдельный входящий стикер идёт через собственный isolated enqueue и этот путь не вызывает. Эти две небольшие поправки отправляются отдельно до финального короткого preflight, новой полной IPA пока нет.
+
+
+Финальный короткий preflight №12 https://github.com/MyakoDev/MyakoGram/actions/runs/48396015575 для 2cb0ad12bde42eadec20689ba9516b33b53f1349 завершился success. По полному журналу: Xcode 26.2 разобрал 27 Swift-файлов относительно IPA №31; прошли 20/20 local_demo_chats (включая настоящее Codable NFT/узор/публикации, непрочитанные/таймер блокировки, UIKit и UserNotifications SDK), 2/2 проверки обязательного согласия, 1/1 архив полученных сообщений, 2/2 proxy_bootstrap. Всего 25 успешных нативных тестов. Предыдущий №11 для основного e85686770cbe7277704e29d8a578ba6741e15916 также success с теми же 25 тестами; повторный короткий запуск выполнен для двух последних поправок счётчиков/стикеров, без новой полноформатной IPA. Ошибок Swift/SDK/согласия эти два запуска не обнаружили.
+
+На iPhone проверить: повторный импорт профиля с цветом/узором и NFT-статусом (старые записи этих данных не содержат), перезапуск, коллекции с иконками, копирование ID обычного/созданного профиля; отмену/согласие при каждом новом создании; включение разрешения автора перед переносом публикаций, их фото-превью/длительность и первую вкладку; обычный тап стикера после входящего/отменённого draft и удержание «от собеседника»; таймер вне чата/в фоне/при закрытом приложении, системное разрешение/звук/unread/отмену/mute; блокировку со стороны собеседника сейчас/по дате/после перезапуска, её отмену, галочки исходящих. Полный story/video viewer, автоматическое открытие другого аккаунта по тапу уведомления и восстановление никогда не полученного текста не реализуются. Восстановление исходников рабочего прокси остаётся доступно по неизменному proxy-stable-v1.
+
+Точные изменённые файлы текущего этапа:
+- `.github/scripts/test_local_demo_chats.py`
+- `.github/workflows/local-chat-preflight.yml`
+- `PROJECT_HISTORY.md`
+- `submodules/AccountContext/Sources/ChatController.swift`
+- `submodules/ChatListUI/Sources/Node/LocalChatListEntries.swift`
+- `submodules/SettingsUI/Sources/MyakoGramMessageArchiveController.swift`
+- `submodules/TelegramCore/Sources/Settings/MyakoGramLocalChatRendering.swift`
+- `submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift`
+- `submodules/TelegramUI/Components/ChatEntityKeyboardInputNode/Sources/ChatEntityKeyboardInputNode.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/BUILD`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoPaneNode.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoProfile.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoProfileItems.swift`
+- `submodules/TelegramUI/Sources/AccountContext.swift`
+- `submodules/TelegramUI/Sources/AppDelegate.swift`
+- `submodules/TelegramUI/Sources/ChatController.swift`
+- `submodules/TelegramUI/Sources/ChatControllerNode.swift`
+- `submodules/TelegramUI/Sources/LocalChatContents.swift`
+- `submodules/TelegramUI/Sources/LocalChatIncomingTimer.swift`
+- `submodules/TelegramUI/Sources/LocalChatNotifications.swift`
+- `submodules/TelegramUI/Sources/LocalChatPeerBlockTimer.swift`
+- `submodules/TelegramUI/Sources/LocalChatProfileController.swift`
+- `submodules/TelegramUI/Sources/LocalChatProfileImport.swift`
+
+Пользовательское разрешение на одну новую полноценную сборку с кэшем ещё не использовано; после публикации этой записи запускается ровно один Build MyakoGram. Сами проверки не объявляются подтверждением runtime на физическом iPhone.
