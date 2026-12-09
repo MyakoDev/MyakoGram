@@ -397,7 +397,8 @@ for value in ["http://t.me/nft/Gift-1", "https://t.me.evil/nft/Gift-1", "https:/
 
     def test_profile_pane_background_does_not_cover_actions(self):
         source = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoPaneNode.swift").read_text(encoding="utf-8")
-        fixture = swift_fragment(source, "private func localPeerInfoPaneBackgroundFrame")
+        fixture = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n"
+        fixture += swift_fragment(source, "private func localPeerInfoPaneBackgroundFrame")
         fixture += r'''
 // The production tab container positions a child at y = -topInset.
 // Contact/block rows are above the tab origin and must stay unobscured.
