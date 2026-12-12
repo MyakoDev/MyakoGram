@@ -71,6 +71,37 @@ public struct LocalDemoPublication: Codable, Equatable {
         self.id = id; self.thumbnail = thumbnail; self.timestamp = timestamp; self.videoDuration = videoDuration
     }
 }
+public struct LocalDemoPublicationImportReport: Codable, Equatable {
+    public enum State: String, Codable { case loading, complete, failed, timedOut }
+    public var state: State = .loading
+    public var received = 0
+    public var eligible = 0
+    public var imported = 0
+    public var protectedCount = 0
+    public var unavailablePreview = 0
+    public var failedPreviews = 0
+    public var limited = false
+    public var rpcCode: Int32?
+    public init() {}
+    public func summary(russian: Bool) -> String {
+        var lines: [String] = []
+        switch state {
+        case .loading: lines.append(russian ? "Публикации загружаются…" : "Loading publications…")
+        case .complete:
+            if received == 0 { lines.append(russian ? "У профиля нет сохранённых публикаций." : "This profile has no saved publications.") }
+            else { lines.append(russian ? "Публикации: сохранено \(imported) из \(received)." : "Publications: saved \(imported) of \(received).") }
+        case .failed:
+            lines.append(russian ? "Не удалось получить публикации. Повторите импорт." : "Could not fetch publications. Retry the import.")
+            if let code = rpcCode { lines.append(russian ? "Код ответа Telegram: \(code)." : "Telegram response code: \(code).") }
+        case .timedOut:
+            lines.append(russian ? "Загрузка публикаций не завершилась за 30 секунд. Сохранено: \(imported). Повторите импорт." : "Publications did not finish loading within 30 seconds. Saved: \(imported). Retry the import.")
+        }
+        if protectedCount > 0 { lines.append(russian ? "Защищённых записей пропущено: \(protectedCount)." : "Protected items skipped: \(protectedCount).") }
+        if unavailablePreview + failedPreviews > 0 { lines.append(russian ? "Не удалось получить превью: \(unavailablePreview + failedPreviews)." : "Previews unavailable: \(unavailablePreview + failedPreviews).") }
+        if limited { lines.append(russian ? "За один импорт сохраняется до 60 публикаций." : "Up to 60 publications are saved per import.") }
+        return lines.joined(separator: "\n")
+    }
+}
 public struct LocalDemoChat: Codable, Equatable {
     public init() {}
     public var id = UUID()
@@ -104,6 +135,7 @@ public struct LocalDemoChat: Codable, Equatable {
     public var birthdayData: Data?
     public var publications: [LocalDemoPublication]?
     public var publicationsFirst: Bool?
+    public var publicationImportReport: LocalDemoPublicationImportReport?
     public var muted: Bool?
     public var notificationsEnabled: Bool?
     public var messages: [LocalDemoMessage] = []
@@ -125,6 +157,7 @@ public struct LocalDemoChat: Codable, Equatable {
         if let values = source.gifts { gifts = values }
         if let values = source.giftCollections { giftCollections = values }
         if let values = source.publications { publications = values; publicationsFirst = source.publicationsFirst }
+        if let report = source.publicationImportReport { publicationImportReport = report }
     }
     public mutating func addGift(_ gift: LocalDemoGift) {
         var values = gifts ?? []

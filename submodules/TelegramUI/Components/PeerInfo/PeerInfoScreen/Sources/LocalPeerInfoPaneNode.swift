@@ -33,6 +33,7 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
     private var cards: [UUID: ComponentView<Empty>] = [:]
     private var mediaButtons: [Int32: LocalProfileMediaButton] = [:]
     private var publicationButtons: [Int32: LocalProfileMediaButton] = [:]
+    private var publicationTokens: [Int32: String] = [:]
     private var snapshots: [(LocalDemoGift, ProfileGiftsContext.State.StarGift)] = []
     private var selectedCollection: Int32 = 0
     private let changed = MetaDisposable()
@@ -137,11 +138,16 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
                 if let current = publicationButtons[item.id] { button = current }
                 else {
                     button = LocalProfileMediaButton(); publicationButtons[item.id] = button; scroll.addSubview(button)
-                    if let url = try? profile.store.file(item.thumbnail) { button.setImage(UIImage(contentsOfFile: url.path), for: .normal) }
+                }
+                if publicationTokens[item.id] != item.thumbnail {
+                    let image = (try? profile.store.file(item.thumbnail)).flatMap { UIImage(contentsOfFile: $0.path) }
+                    button.setImage(image, for: .normal)
+                    publicationTokens[item.id] = item.thumbnail
                 }
                 button.frame = frame; button.layer.cornerRadius = 4; button.clipsToBounds = true
                 button.backgroundColor = data.theme.list.itemBlocksBackgroundColor
                 button.setTitleColor(.white, for: .normal)
+                button.setTitle(nil, for: .normal)
                 if let duration = item.videoDuration {
                     let seconds = max(0, Int(duration.isFinite ? min(duration, 86400) : 0))
                     button.setTitle(String(format: "%d:%02d", seconds / 60, seconds % 60), for: .normal)
@@ -152,9 +158,11 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
                     button.contentVerticalAlignment = .bottom; button.contentHorizontalAlignment = .right
                 }
             }
-            for id in Array(publicationButtons.keys) where !valid.contains(id) { publicationButtons.removeValue(forKey: id)?.removeFromSuperview() }
+            for id in Array(publicationButtons.keys) where !valid.contains(id) { publicationButtons.removeValue(forKey: id)?.removeFromSuperview(); publicationTokens.removeValue(forKey: id) }
             y += CGFloat((values.count + 2) / 3) * (height + 8)
-            empty.isHidden = !values.isEmpty; empty.text = ru ? "Нет публикаций" : "No posts"
+            empty.isHidden = !values.isEmpty
+            empty.text = chat.publicationImportReport?.summary(russian: ru) ?? (ru ? "Нет публикаций" : "No posts")
+            empty.frame.size.height = max(80, empty.sizeThatFits(CGSize(width: empty.frame.width, height: 300)).height)
         } else {
             let messages = profile.store.messages(chat).filter { key == .savedMessages ? $0.tags.contains(.pinned) : $0.media.contains(where: { $0 is TelegramMediaImage || ($0 as? TelegramMediaFile)?.isVideo == true }) }
             var valid = Set<Int32>()

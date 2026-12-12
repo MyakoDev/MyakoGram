@@ -50,7 +50,7 @@ public final class LocalPeerInfoProfile {
             var (text, isActivity) = stringAndActivityForUserPresence(strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, presence: EnginePeer.Presence(presence), relativeTo: Int32(clamping: Int64(Date().timeIntervalSince1970)), expanded: true)
             if chat.blockedByPeer != true, chat.online != true, chat.lastSeen == nil, !chat.status.isEmpty { text = chat.status; isActivity = false }
             var panes: [PeerInfoPaneKey] = [.gifts, .media, .savedMessages]
-            if !(chat.publications ?? []).isEmpty {
+            if chat.publicationImportReport != nil || !(chat.publications ?? []).isEmpty {
                 panes.insert(.stories, at: chat.publicationsFirst == true ? 0 : 1)
             }
             let data = PeerInfoScreenData(

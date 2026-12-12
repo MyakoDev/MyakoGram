@@ -470,6 +470,130 @@ try store.deliverScheduledMessages(now: future.addingTimeInterval(200))
 assert(store.chats[0].blockedByPeer == false)
 ''')
 
+    def test_publication_preview_copies_files_between_stores(self):
+        editor = (ROOT / "submodules/TelegramUI/Sources/LocalChatProfileController.swift").read_text(encoding="utf-8")
+        copy = swift_fragment(editor, "if var publications = chat.publications")
+        self.run_swift(r'''
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: root) }
+let store = try LocalDemoStore(directory: root.appendingPathComponent("source"))
+let preview = try LocalDemoStore(directory: root.appendingPathComponent("preview"))
+let asset = root.appendingPathComponent("image")
+try Data([1, 2, 3]).write(to: asset)
+let token = try store.importFile(asset, ext: "jpg")
+var chat = LocalDemoChat()
+chat.publications = [LocalDemoPublication(id: 1, thumbnail: token, timestamp: 100, videoDuration: 12.5)]
+try store.update { $0 = [chat] }
+''' + copy + r'''
+try preview.update { $0 = [chat] }
+let copied = chat.publications![0]
+assert(copied.thumbnail != token && copied.videoDuration == 12.5)
+let sourceData = try Data(contentsOf: store.file(token))
+let previewData = try Data(contentsOf: preview.file(copied.thumbnail))
+assert(sourceData == previewData)
+try preview.update { $0.removeAll() }
+let sourceURL = try store.file(token)
+assert(FileManager.default.fileExists(atPath: sourceURL.path))
+''')
+
+    def test_publication_failure_report_survives_without_erasing_previous_items(self):
+        self.run_swift(r'''
+var existing = LocalDemoChat()
+existing.publications = [LocalDemoPublication(id: 1, thumbnail: "old", timestamp: 1, videoDuration: nil)]
+var incoming = LocalDemoChat()
+var report = LocalDemoPublicationImportReport(); report.state = .failed; report.rpcCode = 400
+incoming.publicationImportReport = report
+existing.applyPublicProfile(incoming)
+let saved = try JSONDecoder().decode(LocalDemoChat.self, from: JSONEncoder().encode(existing))
+assert(saved.publications?.count == 1 && saved.publicationImportReport?.state == .failed)
+assert(saved.publicationImportReport?.rpcCode == 400)
+assert(!report.summary(russian: false).contains("has no saved publications"))
+report.state = .timedOut; report.received = 3; report.eligible = 3; report.imported = 1; report.failedPreviews = 2
+assert(report.summary(russian: false).contains("30 seconds"))
+assert(report.summary(russian: true).contains("30"))
+report = LocalDemoPublicationImportReport(); report.state = .complete
+assert(report.summary(russian: false).contains("has no saved publications"))
+''')
+
+    def test_saved_publications_rpc_preserves_errors_and_does_not_wait_for_albums(self):
+        source = (ROOT / "submodules/TelegramCore/Sources/TelegramEngine/Messages/LocalProfilePublications.swift").read_text(encoding="utf-8")
+        fixture = r'''
+public enum NoError: Error {}
+public struct Signal<V, E: Error> {
+    let result: Result<V, E>
+    static func single(_ value: V) -> Signal { Signal(result: .success(value)) }
+    static func fail(_ error: E) -> Signal { Signal(result: .failure(error)) }
+}
+infix operator |> : AdditionPrecedence
+func |> <A, B>(a: A, f: (A) -> B) -> B { f(a) }
+func castError<V, E: Error>(_ type: E.Type) -> (Signal<V, NoError>) -> Signal<V, E> {
+    { source in switch source.result { case let .success(value): return .single(value); case .failure: fatalError() } }
+}
+func mapError<V, E: Error, F: Error>(_ f: @escaping (E) -> F) -> (Signal<V, E>) -> Signal<V, F> {
+    { Signal(result: $0.result.mapError(f)) }
+}
+func mapToSignal<A, B, E: Error>(_ f: @escaping (A) -> Signal<B, E>) -> (Signal<A, E>) -> Signal<B, E> {
+    { source in switch source.result { case let .success(value): return f(value); case let .failure(error): return .fail(error) } }
+}
+public typealias PeerId = Int32
+struct Peer { let id: Int32 }
+func apiInputPeer(_ peer: Peer) -> Api.InputPeer? { peer.id }
+enum Api {
+    typealias InputPeer = Int32
+    struct StoryItem { let id: Int32; var deleted = false }
+    struct StoryData { let stories: [StoryItem]; let count: Int32; var chats: [Int] = []; var users: [Int] = [] }
+    enum stories { enum Stories { case stories(StoryData) } }
+    struct Request { let peer: Int32; let offsetId: Int32; let limit: Int32 }
+    enum functions { enum stories {
+        static func getPinnedStories(peer: Int32, offsetId: Int32, limit: Int32) -> Request { Request(peer: peer, offsetId: offsetId, limit: limit) }
+    } }
+}
+public enum Stories {
+    public struct Item { let id: Int32 }
+    enum StoredItem {
+        case item(Item)
+        init?(apiStoryItem: Api.StoryItem, peerId: PeerId, transaction: Transaction) {
+            guard !apiStoryItem.deleted else { return nil }; self = .item(Item(id: apiStoryItem.id))
+        }
+    }
+}
+final class Transaction {
+    var peer: Peer? = Peer(id: 7)
+    func getPeer(_ id: PeerId) -> Peer? { peer }
+}
+final class Postbox {
+    let value = Transaction()
+    func transaction<T>(_ f: (Transaction) -> T) -> Signal<T, NoError> { .single(f(value)) }
+}
+struct MTRpcError: Error { let errorCode: Int32 }
+final class Network {
+    var calls: [Api.Request] = []
+    var result: Result<Api.stories.Stories, MTRpcError> = .success(.stories(Api.StoryData(stories: [], count: 0)))
+    func request(_ request: Api.Request, automaticFloodWait: Bool) -> Signal<Api.stories.Stories, MTRpcError> {
+        assert(!automaticFloodWait); calls.append(request); return Signal(result: result)
+    }
+}
+public final class Account { let postbox = Postbox(); let network = Network(); let peerId: PeerId = 1 }
+struct AccumulatedPeers { init(transaction: Transaction, chats: [Int], users: [Int]) {} }
+func updatePeers(transaction: Transaction, accountPeerId: PeerId, peers: AccumulatedPeers) {}
+'''
+        fixture += "\n".join(line for line in source.splitlines() if not line.startswith("import "))
+        fixture += r'''
+let account = Account()
+account.postbox.value.peer = nil
+if case .failure(.peerUnavailable) = requestLocalProfilePublications(account: account, peerId: 7).result {} else { fatalError("Missing peer became a successful empty page") }
+assert(account.network.calls.isEmpty)
+account.postbox.value.peer = Peer(id: 7)
+account.network.result = .failure(MTRpcError(errorCode: 400))
+if case .failure(.requestFailed(400)) = requestLocalProfilePublications(account: account, peerId: 7).result {} else { fatalError("RPC error became a successful empty page") }
+account.network.result = .success(.stories(Api.StoryData(stories: [Api.StoryItem(id: 1), Api.StoryItem(id: 2, deleted: true)], count: 5)))
+guard case let .success(page) = requestLocalProfilePublications(account: account, peerId: 7).result else { fatalError() }
+assert(page.receivedCount == 2 && page.totalCount == 5 && page.items.map(\.id) == [1])
+assert(account.network.calls.count == 2)
+assert(account.network.calls.allSatisfy { $0.peer == 7 && $0.offsetId == 0 && $0.limit == 60 })
+'''
+        self.run_swift(fixture)
+
     def test_profile_pane_background_does_not_cover_actions(self):
         source = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoPaneNode.swift").read_text(encoding="utf-8")
         fixture = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n"

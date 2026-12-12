@@ -155,7 +155,10 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
                     files.tokens.append(token); profile.avatar = token
                 } else if !avatarDone { profile.avatar = draft.with { $0.avatar } }
                 change { $0.applyPublicProfile(profile) }
-                importStatus.set(partial ? (ru ? "Профиль скопирован. Подарки, фото или публикации могли загрузиться не полностью; можно повторить импорт." : "Profile copied. Gifts, photo or publications may be incomplete; you can retry the import.") : (ru ? "Публичный профиль скопирован. Изменения сохранятся после нажатия «Готово»." : "Public profile copied. Tap Done to save changes."))
+                var result = partial ? (ru ? "Профиль скопирован не полностью; можно повторить импорт." : "Profile partially copied; you can retry the import.") : (ru ? "Профиль скопирован. Нажмите «Готово», чтобы сохранить." : "Profile copied. Tap Done to save changes.")
+                if let report = profile.publicationImportReport { result += "\n" + report.summary(russian: ru) }
+                else { result += "\n" + (ru ? "Публикации не запрашивались: разрешение на их копирование не включено." : "Publications were not requested: permission to copy them is not enabled.") }
+                importStatus.set(result)
             }
         case 18:
             controller.push(localChatGiftPicker(context: context, store: store, selected: { gift in change { $0.addGift(gift) } }))
@@ -165,6 +168,12 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
                 let preview = try LocalDemoStore(directory: directory)
                 var chat = draft.with { $0 }
                 if let token = chat.avatar, let url = try? store.file(token) { chat.avatar = try preview.importFile(url, ext: "jpg") }
+                if var publications = chat.publications {
+                    for index in publications.indices {
+                        publications[index].thumbnail = try preview.importFile(store.file(publications[index].thumbnail), ext: "jpg")
+                    }
+                    chat.publications = publications
+                }
                 if let token = chat.wallpaperImage, let url = try? store.file(token) {
                     let copied = try preview.importFile(url, ext: "jpg")
                     let copiedUrl = try preview.file(copied)

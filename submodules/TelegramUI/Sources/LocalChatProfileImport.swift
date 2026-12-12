@@ -5,6 +5,7 @@ import SwiftSignalKit
 import AccountContext
 import UIKit
 import ImageIO
+import TinyThumbnail
 
 func localChatGift(_ gift: StarGift) -> LocalDemoGift? {
     guard let data = try? JSONEncoder().encode(gift) else { return nil }
@@ -23,7 +24,11 @@ final class LocalChatProfileImport {
     private var collectionsDone = false
     private let store: LocalDemoStore
     private let keepFile: (String) -> Void
-    private var storiesContext: PeerStoryListContext?
+    private let publicationDisposables = DisposableSet()
+    private var publicationReport: LocalDemoPublicationImportReport?
+    private var publicationJobs: [Stories.Item] = []
+    private var publicationJobsInFlight = 0
+    private var baseDeadlineReached = false
     private var storiesDone = true
     private var completion: ((LocalDemoChat?, URL?, Bool, Bool) -> Void)?
     private var profile: LocalDemoChat?
@@ -34,20 +39,29 @@ final class LocalChatProfileImport {
     init(context: AccountContext, store: LocalDemoStore, keepFile: @escaping (String) -> Void) {
         self.context = context; self.store = store; self.keepFile = keepFile
     }
-    deinit { disposables.dispose() }
+    deinit { disposables.dispose(); publicationDisposables.dispose() }
     private func finish(force: Bool = false) {
-        guard force || (avatarDone && giftsDone && collectionsDone && storiesDone), let completion else { return }
-        if force && !storiesDone && profile?.publications?.isEmpty == true { profile?.publications = nil }
+        guard force || ((baseDeadlineReached || (avatarDone && giftsDone && collectionsDone)) && storiesDone), let completion else { return }
+        if force && !storiesDone { publicationReport?.state = .timedOut }
+        profile?.publicationImportReport = publicationReport
+        if profile?.publications?.isEmpty == true, publicationReport?.state != .complete { profile?.publications = nil }
         self.completion = nil
         disposables.dispose()
         giftsContext = nil; collectionsContext = nil
-        storiesContext = nil
+        publicationDisposables.dispose(); publicationJobs.removeAll()
         completion(profile, avatar, partial || force, avatarDone)
     }
     func start(username: String, includePublications: Bool, completion: @escaping (LocalDemoChat?, URL?, Bool, Bool) -> Void) {
         storiesDone = !includePublications
+        publicationReport = includePublications ? LocalDemoPublicationImportReport() : nil
         self.completion = completion
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in self?.finish(force: true) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let self, self.completion != nil else { return }
+            guard self.profile != nil else { self.finish(force: true); return }
+            self.baseDeadlineReached = true
+            if !self.avatarDone || !self.giftsDone || !self.collectionsDone { self.partial = true }
+            self.finish()
+        }
         disposables.add((context.engine.peers.resolvePeerByName(name: username, referrer: nil)
         |> filter { if case .result = $0 { return true }; return false }
         |> take(1) |> deliverOnMainQueue).start(next: { [weak self] result in
@@ -90,50 +104,98 @@ final class LocalChatProfileImport {
         }))
     }
     private func loadPublications(_ user: TelegramUser) {
-        guard let peer = PeerReference(user) else { storiesDone = true; partial = true; finish(); return }
-        // Saved profile publications only. Never fetch the active/expiring story feed.
-        let source = PeerStoryListContext(account: context.account, peerId: user.id, isArchived: false, folderId: nil)
-        storiesContext = source
-        disposables.add((source.state |> filter { !$0.isCached && !$0.isLoading } |> take(1) |> deliverOnMainQueue).start(next: { [weak self] state in
-            guard let self, self.completion != nil else { return }
-            let items = Array(state.items.map(\.storyItem).filter { $0.isPinned && $0.isPublic && !$0.isForwardingDisabled && !$0.isPending }.prefix(60))
-            self.partial = self.partial || state.loadMoreToken != nil || state.items.count > 60
-            self.profile?.publications = []
-            var pending = items.count
-            guard pending > 0 else { self.storiesDone = true; self.finish(); return }
-            for item in items {
-                let media = item.media._asMedia()
-                let representations: [TelegramMediaImageRepresentation]
-                var duration: Double?
-                if let image = media as? TelegramMediaImage { representations = image.representations }
-                else if let file = media as? TelegramMediaFile {
-                    representations = file.previewRepresentations
-                    for attribute in file.attributes { if case let .Video(value, _, _, _, _, _) = attribute { duration = value } }
-                } else { representations = [] }
-                let done: () -> Void = { [weak self] in
-                    pending -= 1
-                    if pending == 0 { self?.storiesDone = true; self?.finish() }
-                }
-                guard let representation = representations.sorted(by: { $0.dimensions.width < $1.dimensions.width }).first(where: { $0.dimensions.width >= 320 }) ?? representations.last else { self.partial = true; done(); continue }
-                let resource = representation.resource
-                self.disposables.add(fetchedMediaResource(mediaBox: self.context.account.postbox.mediaBox, userLocation: .peer(user.id), userContentType: .other, reference: .media(media: .story(peer: peer, id: item.id, media: media), resource: resource)).start())
-                self.disposables.add((self.context.account.postbox.mediaBox.resourceData(resource) |> filter { $0.complete } |> take(1) |> deliverOnMainQueue).start(next: { [weak self] data in
-                    guard let self, self.completion != nil else { return }
-                    defer { done() }
-                    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: data.path) as CFURL, nil),
-                          let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 640, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary),
-                          let jpeg = UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.8) else { self.partial = true; return }
-                    let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
-                    defer { try? FileManager.default.removeItem(at: temporary) }
-                    do {
-                        try jpeg.write(to: temporary, options: [.atomic, .completeFileProtection])
-                        let token = try self.store.importFile(temporary, ext: "jpg", reserve: true)
-                        self.keepFile(token)
-                        self.profile?.publications?.append(LocalDemoPublication(id: item.id, thumbnail: token, timestamp: item.timestamp, videoDuration: duration))
-                        self.profile?.publications?.sort { $0.timestamp > $1.timestamp }
-                    } catch { self.partial = true }
-                }))
+        guard let peer = PeerReference(user) else {
+            publicationReport?.state = .failed; storiesDone = true; partial = true; finish(); return
+        }
+        // This timeout starts after the profile resolves, independently of avatar/gifts.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+            guard let self, self.completion != nil, !self.storiesDone else { return }
+            self.publicationReport?.state = .timedOut
+            if let report = self.publicationReport {
+                self.publicationReport?.failedPreviews = max(report.failedPreviews, report.eligible - report.imported - report.unavailablePreview)
             }
+            self.publicationDisposables.dispose(); self.publicationJobs.removeAll()
+            self.storiesDone = true; self.partial = true; self.finish()
+        }
+        publicationDisposables.add((requestLocalProfilePublications(account: context.account, peerId: user.id)
+        |> deliverOnMainQueue).start(next: { [weak self] page in
+            guard let self, self.completion != nil, !self.storiesDone else { return }
+            self.publicationReport?.received = page.receivedCount
+            self.publicationReport?.limited = page.totalCount > page.receivedCount
+            self.publicationReport?.protectedCount = page.items.filter { $0.isForwardingDisabled }.count
+            // Audience (isPublic) is not a copy restriction: the account may see
+            // a saved contact-only publication. Author permission is required
+            // before this request; forward-protected items are always excluded.
+            self.publicationJobs = Array(page.items.filter { !$0.isForwardingDisabled }.prefix(60))
+            self.publicationReport?.eligible = self.publicationJobs.count
+            self.publicationReport?.unavailablePreview = max(0, page.receivedCount - page.items.count)
+            self.profile?.publications = []
+            for _ in 0..<4 { self.loadNextPublication(peer: peer) }
+        }, error: { [weak self] error in
+            guard let self, self.completion != nil, !self.storiesDone else { return }
+            self.publicationReport?.state = .failed
+            if case let .requestFailed(code) = error { self.publicationReport?.rpcCode = code }
+            self.storiesDone = true; self.partial = true; self.finish()
+        }))
+    }
+    private func loadNextPublication(peer: PeerReference) {
+        guard completion != nil, !storiesDone else { return }
+        guard !publicationJobs.isEmpty else {
+            if publicationJobsInFlight == 0 {
+                publicationReport?.state = .complete
+                if let report = publicationReport, report.failedPreviews + report.unavailablePreview > 0 {
+                    partial = true
+                    if report.imported == 0 { profile?.publications = nil }
+                }
+                storiesDone = true; finish()
+            }
+            return
+        }
+        let item = publicationJobs.removeFirst()
+        publicationJobsInFlight += 1
+        let media = item.media
+        let representations: [TelegramMediaImageRepresentation]
+        let tiny: Data?
+        var duration: Double?
+        if let image = media as? TelegramMediaImage {
+            representations = image.representations; tiny = image.immediateThumbnailData
+        } else if let file = media as? TelegramMediaFile {
+            let cover = file.videoCover?.representations ?? []
+            representations = cover.isEmpty ? file.previewRepresentations : cover
+            tiny = file.videoCover?.immediateThumbnailData ?? file.immediateThumbnailData
+            for attribute in file.attributes { if case let .Video(value, _, _, _, _, _) = attribute { duration = value } }
+        } else { representations = []; tiny = nil }
+        let fallback = tiny.flatMap { decodeTinyThumbnail(data: $0) }.flatMap { UIImage(data: $0) }
+        var completed = false
+        let done: (UIImage?, Bool) -> Void = { [weak self] image, unavailable in
+            guard let self, self.completion != nil, !self.storiesDone, !completed else { return }
+            completed = true
+            defer { self.publicationJobsInFlight -= 1; self.loadNextPublication(peer: peer) }
+            guard let image, let jpeg = image.jpegData(compressionQuality: 0.8) else {
+                if unavailable { self.publicationReport?.unavailablePreview += 1 }
+                else { self.publicationReport?.failedPreviews += 1 }
+                return
+            }
+            let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            do {
+                try jpeg.write(to: temporary, options: [.atomic, .completeFileProtection])
+                let token = try self.store.importFile(temporary, ext: "jpg", reserve: true)
+                self.keepFile(token)
+                self.profile?.publications?.append(LocalDemoPublication(id: item.id, thumbnail: token, timestamp: item.timestamp, videoDuration: duration))
+                self.profile?.publications?.sort { $0.timestamp > $1.timestamp }
+                self.publicationReport?.imported += 1
+            } catch { self.publicationReport?.failedPreviews += 1 }
+        }
+        guard let representation = representations.sorted(by: { $0.dimensions.width < $1.dimensions.width }).first(where: { $0.dimensions.width >= 320 }) ?? representations.last,
+              let media else { done(fallback, true); return }
+        let resource = representation.resource
+        publicationDisposables.add((fetchedMediaResource(mediaBox: context.account.postbox.mediaBox, userLocation: .other, userContentType: .other, reference: .media(media: .story(peer: peer, id: item.id, media: media), resource: resource))
+        |> deliverOnMainQueue).start(error: { _ in done(fallback, false) }))
+        publicationDisposables.add((context.account.postbox.mediaBox.resourceData(resource) |> filter { $0.complete } |> take(1) |> deliverOnMainQueue).start(next: { data in
+            let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: data.path) as CFURL, nil)
+            let image = source.flatMap { CGImageSourceCreateThumbnailAtIndex($0, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 640, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) }.map { UIImage(cgImage: $0) }
+            done(image ?? fallback, false)
         }))
     }
     private func loadAvatar(_ user: TelegramUser) {
