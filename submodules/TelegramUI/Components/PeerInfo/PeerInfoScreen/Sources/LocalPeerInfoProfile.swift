@@ -10,6 +10,21 @@ import ContextUI
 import PeerInfoPaneNode
 import TelegramStringFormatting
 
+func localProfilePanes(_ chat: LocalDemoChat) -> [PeerInfoPaneKey] {
+    var panes: [PeerInfoPaneKey] = []
+    if chat.publicationImportReport != nil || !(chat.publications ?? []).isEmpty { panes.append(.stories) }
+    if !(chat.gifts ?? []).isEmpty { panes.append(.gifts) }
+    panes += [.media, .savedMessages]
+    let mainTab = chat.mainProfileTab.flatMap { TelegramProfileTab(rawValue: $0) }
+    let preferred: PeerInfoPaneKey
+    if let mainTab { preferred = PeerInfoPaneKey(tab: mainTab) }
+    else { preferred = chat.publicationsFirst == false ? .gifts : .stories }
+    if let index = panes.firstIndex(of: preferred), index != 0 {
+        panes.remove(at: index); panes.insert(preferred, at: 0)
+    }
+    return panes
+}
+
 // Supplies the native Telegram profile with device-only data and device-only actions.
 public final class LocalPeerInfoProfile {
     public enum Action { case edit, delete, contact, block, peerBlock, addGift, mute, search, call, openMessage(Int32), gift(UUID) }
@@ -49,10 +64,7 @@ public final class LocalPeerInfoProfile {
             } else { presence = TelegramUserPresence(status: .recently(isHidden: false), lastActivity: 0) }
             var (text, isActivity) = stringAndActivityForUserPresence(strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat, presence: EnginePeer.Presence(presence), relativeTo: Int32(clamping: Int64(Date().timeIntervalSince1970)), expanded: true)
             if chat.blockedByPeer != true, chat.online != true, chat.lastSeen == nil, !chat.status.isEmpty { text = chat.status; isActivity = false }
-            var panes: [PeerInfoPaneKey] = [.gifts, .media, .savedMessages]
-            if chat.publicationImportReport != nil || !(chat.publications ?? []).isEmpty {
-                panes.insert(.stories, at: chat.publicationsFirst == true ? 0 : 1)
-            }
+            let panes = localProfilePanes(chat)
             let data = PeerInfoScreenData(
                 peer: peer,
                 chatPeer: peer,

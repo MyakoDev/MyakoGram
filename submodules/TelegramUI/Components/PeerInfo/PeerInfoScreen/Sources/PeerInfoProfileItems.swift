@@ -48,8 +48,12 @@ func infoItems(data: PeerInfoScreenData?, context: AccountContext, presentationD
         if !chat.bio.isEmpty {
             rows.append(PeerInfoScreenLabeledValueItem(id: 3002, label: ru ? "О себе" : "Bio", text: chat.bio, textColor: .primary, textBehavior: .multiLine(maxLines: 100, enabledEntities: []), action: nil, requestLayout: { _ in }))
         }
-        if !chat.username.isEmpty {
-            rows.append(PeerInfoScreenLabeledValueItem(id: 3001, label: presentationData.strings.Profile_Username, text: "@" + chat.username, textColor: .accent, action: { _, _ in UIPasteboard.general.string = "@" + chat.username }, requestLayout: { _ in }))
+        if let mainUsername = chat.visibleUsernames.first {
+            let others = chat.visibleUsernames.dropFirst().map { "@\($0)" }.joined(separator: ", ")
+            let additional = others.isEmpty ? nil : presentationData.strings.Profile_AdditionalUsernames(others).string
+            rows.append(PeerInfoScreenLabeledValueItem(id: 3001, label: presentationData.strings.Profile_Username, text: "@" + mainUsername, additionalText: additional, textColor: .accent, action: { _, _ in UIPasteboard.general.string = "@" + mainUsername }, linkItemAction: { type, item, _, _, _ in
+                if case .tap = type, case let .mention(username) = item { UIPasteboard.general.string = username }
+            }, requestLayout: { _ in }))
         }
         let displayId = chat.displayId.isEmpty ? String(LocalDemoStore.peerValue(chat.id)) : chat.displayId
         rows.append(PeerInfoScreenLabeledValueItem(id: 3010, label: "ID", text: displayId, textColor: .primary, action: { _, _ in UIPasteboard.general.string = displayId }, requestLayout: { _ in }))

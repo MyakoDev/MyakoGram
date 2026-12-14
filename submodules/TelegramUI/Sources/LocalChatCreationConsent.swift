@@ -6,6 +6,7 @@ import PresentationDataUtils
 
 // A fresh, one-use approval for each creation. No saved preference can skip it.
 final class LocalChatCreationConsent {
+    static let version = 1
     enum State { case pending, declined, approved, consumed }
     private(set) var state: State = .pending
     fileprivate init() {}
@@ -19,7 +20,7 @@ final class LocalChatCreationConsent {
         state = .consumed; return true
     }
     static func notice(russian: Bool) -> String {
-        return russian ? "Подтверждаю, что создаю вымышленную переписку только для шутки, макета или личного тестирования. Не буду выдавать её за подлинную и использовать для обмана, мошенничества, травли или причинения вреда." : "I confirm that this fictional conversation is for jokes, mockups or personal testing only. I will not present it as authentic or use it for deception, fraud, harassment or harm."
+        return russian ? "Подтверждаю, что создаю вымышленную переписку только для шутки, макета или личного тестирования. Не буду выдавать её за подлинную и использовать для обмана, мошенничества, травли или причинения вреда. Подтверждаю, что имею разрешение автора на копирование используемых фото и сохранённых публикаций. Импорт будет автоматически получать доступные публикации; защищённые записи копироваться не будут." : "I confirm that this fictional conversation is for jokes, mockups or personal testing only. I will not present it as authentic or use it for deception, fraud, harassment or harm. I confirm that I have the author’s permission to copy the photos and saved publications I use. Import will automatically fetch available publications; protected items will not be copied."
     }
 }
 

@@ -78,7 +78,9 @@ final class LocalChatProfileImport {
             let user = view.peers[user.id] as? TelegramUser ?? user
             var chat = LocalDemoChat()
             chat.firstName = user.firstName ?? ""; chat.lastName = user.lastName ?? ""
-            chat.username = user.username ?? ""; chat.displayId = String(user.id.id._internalGetInt64Value())
+            chat.username = user.addressName ?? ""
+            chat.usernames = user.usernames.map { LocalDemoUsername(username: $0.username, flags: $0.flags.rawValue) }
+            chat.displayId = String(user.id.id._internalGetInt64Value())
             chat.bio = (view.cachedData as? CachedUserData)?.about ?? ""
             chat.birthdayData = (view.cachedData as? CachedUserData)?.birthday.flatMap { try? JSONEncoder().encode($0) }
             chat.premium = user.flags.contains(.isPremium); chat.verified = user.flags.contains(.isVerified)
@@ -92,7 +94,10 @@ final class LocalChatProfileImport {
             }
             chat.backgroundEmojiId = user.backgroundEmojiId
             chat.profileBackgroundEmojiId = user.profileBackgroundEmojiId
-            chat.publicationsFirst = (view.cachedData as? CachedUserData)?.mainProfileTab == .posts
+            // Native profiles put posts first when the owner has not chosen a main tab.
+            let mainTab = (view.cachedData as? CachedUserData)?.mainProfileTab ?? .posts
+            chat.mainProfileTab = mainTab.rawValue
+            chat.publicationsFirst = mainTab == .posts
             if let presence = view.peerPresences[user.id] as? TelegramUserPresence, case let .present(until) = presence.status {
                 chat.online = TimeInterval(until) > Date().timeIntervalSince1970
                 if chat.online != true { chat.lastSeen = Date(timeIntervalSince1970: TimeInterval(until)) }

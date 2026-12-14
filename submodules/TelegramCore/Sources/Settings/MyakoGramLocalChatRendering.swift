@@ -31,7 +31,8 @@ public extension LocalDemoStore {
             ?? chat.emojiStatusId.map { PeerEmojiStatus(content: .emoji(fileId: $0), expirationDate: nil) }
         let nameColor: PeerColor? = chat.collectibleColorData.flatMap { try? JSONDecoder().decode(PeerCollectibleColor.self, from: $0) }.map(PeerColor.collectible)
             ?? (chat.nameColor ?? chat.profileColor).map { .preset(PeerNameColor(rawValue: $0)) }
-        return TelegramUser(id: localDemoPeerId(chat.id), accessHash: nil, firstName: chat.firstName, lastName: chat.lastName, username: chat.username.isEmpty ? nil : chat.username, phone: nil, photo: photo, botInfo: nil, restrictionInfo: nil, flags: flags, emojiStatus: status, usernames: [], storiesHidden: nil, nameColor: nameColor, backgroundEmojiId: chat.backgroundEmojiId, profileColor: chat.profileColor.map(PeerNameColor.init(rawValue:)), profileBackgroundEmojiId: chat.profileBackgroundEmojiId, subscriberCount: nil, verificationIconFileId: nil)
+        let usernames = (chat.usernames ?? []).map { TelegramPeerUsername(flags: TelegramPeerUsername.Flags(rawValue: $0.flags), username: $0.username) }
+        return TelegramUser(id: localDemoPeerId(chat.id), accessHash: nil, firstName: chat.firstName, lastName: chat.lastName, username: chat.username.isEmpty ? nil : chat.username, phone: nil, photo: photo, botInfo: nil, restrictionInfo: nil, flags: flags, emojiStatus: status, usernames: usernames, storiesHidden: nil, nameColor: nameColor, backgroundEmojiId: chat.backgroundEmojiId, profileColor: chat.profileColor.map(PeerNameColor.init(rawValue:)), profileBackgroundEmojiId: chat.profileBackgroundEmojiId, subscriberCount: nil, verificationIconFileId: nil)
     }
 
     func messages(_ chat: LocalDemoChat, outgoingName: String = "You") -> [Message] {

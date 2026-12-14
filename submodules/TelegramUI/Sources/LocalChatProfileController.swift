@@ -64,7 +64,11 @@ func localChatCreateController(context: AccountContext, consent: LocalChatCreati
         let data = context.sharedContext.currentPresentationData.with { $0 }
         return textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Перед созданием переписки необходимо подтвердить условия использования." : "Please confirm the terms before creating a conversation.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})])
     }
-    do { return localProfileEditor(context: context, store: try localChatStore(context), chat: LocalDemoChat(), create: true, completed: completed) }
+    do {
+        var chat = LocalDemoChat()
+        chat.publicationCopyConsentVersion = LocalChatCreationConsent.version
+        return localProfileEditor(context: context, store: try localChatStore(context), chat: chat, create: true, completed: completed)
+    }
     catch { let data = context.sharedContext.currentPresentationData.with { $0 }; return textAlertController(context: context, title: nil, text: data.strings.baseLanguageCode.hasPrefix("ru") ? "Не удалось открыть хранилище" : "Could not open storage", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]) }
 }
 
@@ -74,7 +78,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
     let importStatus = ValuePromise("", ignoreRepeated: true)
     weak var controller: ItemListController?
     var picker: LocalChatAssetPicker?
-    var includePublications = false
+    let includePublications = chat.publicationCopyConsentVersion == LocalChatCreationConsent.version
     let actions = LocalProfileActions(context: context, store: store)
     let files = LocalProfileFiles(store: store)
     func showError() {
@@ -83,14 +87,8 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
     }
     func change(_ f: (inout LocalDemoChat) -> Void) { let updated = draft.modify { current in var next = current; f(&next); return next }; value.set(updated) }
     actions.changed = { id, value in
-        if id == 9 {
-            includePublications = value == "1"
-            let ru = context.sharedContext.currentPresentationData.with { $0.strings.baseLanguageCode.hasPrefix("ru") }
-            importStatus.set(includePublications ? (ru ? "Публикации будут скопированы с разрешения автора." : "Publications will be copied with the author’s permission.") : "")
-            return
-        }
         let text = String(value.prefix(id == 4 ? 1000 : 256)); change { chat in
-        switch id { case 0: chat.firstName = text; case 1: chat.lastName = text; case 2: chat.username = LocalProfileInput.username(text) ?? text; case 3: chat.displayId = text; case 4: chat.bio = text; case 5: chat.status = text; case 6: chat.online = text == "1"; case 7: chat.premium = text == "1"; case 8: chat.verified = text == "1"; case 21: chat.notificationsEnabled = text == "1"; default: break }
+        switch id { case 0: chat.firstName = text; case 1: chat.lastName = text; case 2: let username = LocalProfileInput.username(text) ?? text; if chat.username != username { chat.usernames = nil }; chat.username = username; case 3: chat.displayId = text; case 4: chat.bio = text; case 5: chat.status = text; case 6: chat.online = text == "1"; case 7: chat.premium = text == "1"; case 8: chat.verified = text == "1"; case 21: chat.notificationsEnabled = text == "1"; default: break }
     } }
     actions.action = { [weak actions] id in
         guard let controller, let actions else { return }
@@ -157,7 +155,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
                 change { $0.applyPublicProfile(profile) }
                 var result = partial ? (ru ? "Профиль скопирован не полностью; можно повторить импорт." : "Profile partially copied; you can retry the import.") : (ru ? "Профиль скопирован. Нажмите «Готово», чтобы сохранить." : "Profile copied. Tap Done to save changes.")
                 if let report = profile.publicationImportReport { result += "\n" + report.summary(russian: ru) }
-                else { result += "\n" + (ru ? "Публикации не запрашивались: разрешение на их копирование не включено." : "Publications were not requested: permission to copy them is not enabled.") }
+                else { result += "\n" + (ru ? "Публикации не запрашивались: условия копирования не подтверждены." : "Publications were not requested: copying terms have not been confirmed.") }
                 importStatus.set(result)
             }
         case 18:
@@ -205,7 +203,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
             }
             catch { controller?.present(textAlertController(context: context, title: nil, text: ru ? "Не удалось сохранить переписку" : "Could not save chat", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root)) }
         })
-        let entries: [LocalProfileEntry] = [.header(chat, true), .text(1, ru ? "Профиль и сообщения хранятся только на этом устройстве." : "The profile and messages stay on this device."), .field(2, "Username", chat.username, false), .field(3, ru ? "ID" : "ID", chat.displayId, false), .field(4, ru ? "Описание" : "About", chat.bio, true), .field(5, ru ? "Статус" : "Status", chat.status, false), .toggle(6, ru ? "В сети" : "Online", chat.online == true), .toggle(7, ru ? "Premium" : "Premium", chat.premium == true), .toggle(8, ru ? "Значок верификации" : "Verified Badge", chat.verified == true), .action(11, ru ? "Emoji-статус" : "Emoji Status", chat.emojiStatusId == nil ? "" : "✓"), .action(12, ru ? "Фон переписки" : "Chat Wallpaper", ""), .action(13, ru ? "Цвет профиля" : "Profile Color", ""), .action(14, ru ? "Последнее посещение" : "Last Seen", chat.lastSeen.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short) } ?? ""), .action(15, ru ? "Фон из галереи" : "Wallpaper from Photos", ""), .action(16, ru ? "Сбросить фон" : "Reset Wallpaper", ""), .toggle(9, ru ? "Есть разрешение автора на копирование публикаций" : "I have the author’s permission to copy publications", includePublications), .action(17, ru ? "Импортировать профиль по username" : "Import Profile by Username", ""), .action(18, ru ? "Добавить подарок" : "Add Gift", "\(chat.gifts?.count ?? 0)"), .text(19, status.isEmpty ? (ru ? "Импорт получает только публичные данные. ID сохраняется как подпись профиля; сообщения остаются на устройстве." : "Import reads public data only. ID is display metadata; messages stay on this device.") : status), .action(20, ru ? "Предварительный просмотр" : "Preview", ""), .toggle(21, ru ? "Уведомления о сообщениях по таймеру" : "Timer Message Notifications", chat.notificationsEnabled == true)] .sorted()
+        let entries: [LocalProfileEntry] = [.header(chat, true), .text(1, ru ? "Профиль и сообщения хранятся только на этом устройстве." : "The profile and messages stay on this device."), .field(2, "Username", chat.username, false), .field(3, ru ? "ID" : "ID", chat.displayId, false), .field(4, ru ? "Описание" : "About", chat.bio, true), .field(5, ru ? "Статус" : "Status", chat.status, false), .toggle(6, ru ? "В сети" : "Online", chat.online == true), .toggle(7, ru ? "Premium" : "Premium", chat.premium == true), .toggle(8, ru ? "Значок верификации" : "Verified Badge", chat.verified == true), .action(11, ru ? "Emoji-статус" : "Emoji Status", chat.emojiStatusId == nil ? "" : "✓"), .action(12, ru ? "Фон переписки" : "Chat Wallpaper", ""), .action(13, ru ? "Цвет профиля" : "Profile Color", ""), .action(14, ru ? "Последнее посещение" : "Last Seen", chat.lastSeen.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short) } ?? ""), .action(15, ru ? "Фон из галереи" : "Wallpaper from Photos", ""), .action(16, ru ? "Сбросить фон" : "Reset Wallpaper", ""), .action(17, ru ? "Импортировать профиль по username" : "Import Profile by Username", ""), .action(18, ru ? "Добавить подарок" : "Add Gift", "\(chat.gifts?.count ?? 0)"), .text(19, status.isEmpty ? (ru ? "Импорт получает только публичные данные. ID сохраняется как подпись профиля; сообщения остаются на устройстве." : "Import reads public data only. ID is display metadata; messages stay on this device.") : status), .action(20, ru ? "Предварительный просмотр" : "Preview", ""), .toggle(21, ru ? "Уведомления о сообщениях по таймеру" : "Timer Message Notifications", chat.notificationsEnabled == true)] .sorted()
         return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(create ? (ru ? "Новая переписка" : "New Conversation") : (ru ? "Редактировать профиль" : "Edit Profile")), leftNavigationButton: nil, rightNavigationButton: done, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks), actions))
     }
     let result = ItemListController(context: context, state: signal)
@@ -218,10 +216,23 @@ func localChatProfileController(context: AccountContext, contents: LocalChatCont
         guard let chat = contents.chat else { return }
         switch action {
         case .edit:
-            let editor = localProfileEditor(context: context, store: contents.store, chat: chat, create: false, completed: { [weak controller] _, _ in
-                let _ = (controller?.navigationController as? NavigationController)?.popViewController(animated: true)
-            })
-            controller.push(editor)
+            let openEditor: (LocalDemoChat) -> Void = { [weak controller] approvedChat in
+                guard let controller else { return }
+                let editor = localProfileEditor(context: context, store: contents.store, chat: approvedChat, create: false, completed: { [weak controller] _, _ in
+                    let _ = (controller?.navigationController as? NavigationController)?.popViewController(animated: true)
+                })
+                controller.push(editor)
+            }
+            if chat.publicationCopyConsentVersion == LocalChatCreationConsent.version { openEditor(chat) }
+            else {
+                // Older profiles never accepted the expanded author-permission notice.
+                requestLocalChatCreationConsent(context: context, from: controller, approved: { consent in
+                    guard consent.consume() else { return }
+                    var approvedChat = chat
+                    approvedChat.publicationCopyConsentVersion = LocalChatCreationConsent.version
+                    openEditor(approvedChat)
+                })
+            }
         case .mute:
             contents.update { $0.muted = $0.muted != true }
         case .call:

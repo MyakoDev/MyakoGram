@@ -71,6 +71,11 @@ public struct LocalDemoPublication: Codable, Equatable {
         self.id = id; self.thumbnail = thumbnail; self.timestamp = timestamp; self.videoDuration = videoDuration
     }
 }
+public struct LocalDemoUsername: Codable, Equatable {
+    public var username: String
+    public var flags: Int32
+    public init(username: String, flags: Int32) { self.username = username; self.flags = flags }
+}
 public struct LocalDemoPublicationImportReport: Codable, Equatable {
     public enum State: String, Codable { case loading, complete, failed, timedOut }
     public var state: State = .loading
@@ -109,6 +114,7 @@ public struct LocalDemoChat: Codable, Equatable {
     public var firstName = ""
     public var lastName = ""
     public var username = ""
+    public var usernames: [LocalDemoUsername]?
     public var displayId = ""
     public var bio = ""
     public var status = ""
@@ -135,18 +141,26 @@ public struct LocalDemoChat: Codable, Equatable {
     public var birthdayData: Data?
     public var publications: [LocalDemoPublication]?
     public var publicationsFirst: Bool?
+    public var mainProfileTab: Int32?
     public var publicationImportReport: LocalDemoPublicationImportReport?
+    public var publicationCopyConsentVersion: Int?
     public var muted: Bool?
     public var notificationsEnabled: Bool?
     public var messages: [LocalDemoMessage] = []
     public var visibleMessages: [LocalDemoMessage] { messages.filter { $0.scheduledAt == nil } }
     public var unreadCount: Int { visibleMessages.filter { !$0.outgoing && !$0.read }.count }
+    public var visibleUsernames: [String] {
+        // TelegramPeerUsername.Flags.isActive is bit 1. Keep server order;
+        // inactive collectible names are not displayed by the native profile.
+        let active = (usernames ?? []).filter { ($0.flags & (1 << 1)) != 0 }.map { $0.username }
+        return active.isEmpty ? (username.isEmpty ? [] : [username]) : active
+    }
     public mutating func setBlocked(_ value: Bool) {
         blocked = value
         if value { messages.removeAll { $0.scheduledAt != nil && !$0.outgoing } }
     }
     public mutating func applyPublicProfile(_ source: LocalDemoChat) {
-        firstName = source.firstName; lastName = source.lastName; username = source.username
+        firstName = source.firstName; lastName = source.lastName; username = source.username; usernames = source.usernames
         displayId = source.displayId; bio = source.bio; status = source.status; avatar = source.avatar
         online = source.online; lastSeen = source.lastSeen; premium = source.premium; verified = source.verified
         emojiStatusId = source.emojiStatusId; profileColor = source.profileColor
@@ -157,6 +171,7 @@ public struct LocalDemoChat: Codable, Equatable {
         if let values = source.gifts { gifts = values }
         if let values = source.giftCollections { giftCollections = values }
         if let values = source.publications { publications = values; publicationsFirst = source.publicationsFirst }
+        if let tab = source.mainProfileTab { mainProfileTab = tab; publicationsFirst = source.publicationsFirst }
         if let report = source.publicationImportReport { publicationImportReport = report }
     }
     public mutating func addGift(_ gift: LocalDemoGift) {

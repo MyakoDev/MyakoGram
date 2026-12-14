@@ -470,6 +470,73 @@ try store.deliverScheduledMessages(now: future.addingTimeInterval(200))
 assert(store.chats[0].blockedByPeer == false)
 ''')
 
+    def test_import_preserves_username_order_and_existing_consent(self):
+        editor = (ROOT / "submodules/TelegramUI/Sources/LocalChatProfileController.swift").read_text(encoding="utf-8")
+        change = swift_fragment(editor, "switch id { case 0:")
+        self.run_swift(r'''
+var original = LocalDemoChat()
+original.firstName = "Example"; original.username = "rare_name"
+original.usernames = [LocalDemoUsername(username: "rare_name", flags: 2), LocalDemoUsername(username: "main_name", flags: 3), LocalDemoUsername(username: "inactive_nft", flags: 0), LocalDemoUsername(username: "OtherNFT", flags: 2)]
+original.mainProfileTab = 6; original.publicationsFirst = true
+// A metadata import must not grant permission to an older conversation.
+original.publicationCopyConsentVersion = 999
+var chat = LocalDemoChat()
+chat.messages = [LocalDemoMessage()]
+let id = chat.id
+chat.applyPublicProfile(original)
+assert(chat.id == id && chat.messages.count == 1 && chat.publicationCopyConsentVersion == nil)
+assert(chat.visibleUsernames == ["rare_name", "main_name", "OtherNFT"])
+assert(chat.mainProfileTab == 6 && chat.publicationsFirst == true)
+chat.publicationCopyConsentVersion = 1
+chat.applyPublicProfile(original)
+assert(chat.publicationCopyConsentVersion == 1)
+let encoded = try JSONEncoder().encode(chat)
+let restored = try JSONDecoder().decode(LocalDemoChat.self, from: encoded)
+assert(restored.usernames == original.usernames && restored.visibleUsernames == chat.visibleUsernames)
+assert(restored.mainProfileTab == 6 && restored.publicationCopyConsentVersion == 1)
+// Old records remain readable without new snapshot or consent fields.
+var legacyJSON = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+for key in ["usernames", "mainProfileTab", "publicationCopyConsentVersion"] { legacyJSON.removeValue(forKey: key) }
+let legacy = try JSONDecoder().decode(LocalDemoChat.self, from: JSONSerialization.data(withJSONObject: legacyJSON))
+assert(legacy.visibleUsernames == ["rare_name"] && legacy.publicationCopyConsentVersion == nil)
+func updateField(_ id: Int32, _ text: String, _ chat: inout LocalDemoChat) {
+''' + change + r'''
+}
+updateField(2, "@replacement", &chat)
+assert(chat.username == "replacement" && chat.usernames == nil && chat.visibleUsernames == ["replacement"])
+assert(chat.publicationCopyConsentVersion == 1)
+''')
+
+    def test_profile_panes_match_native_main_tab_and_default(self):
+        profile = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoProfile.swift").read_text(encoding="utf-8")
+        cached = (ROOT / "submodules/TelegramCore/Sources/SyncCore/SyncCore_CachedUserData.swift").read_text(encoding="utf-8")
+        pane = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode/Sources/PeerInfoPaneNode.swift").read_text(encoding="utf-8")
+        fixture = swift_fragment(cached, "public enum TelegramProfileTab") + "\n"
+        fixture += "public enum PeerInfoPaneKey: Equatable { case files, gifs, gifts, links, media, music, stories, voice, savedMessages\n"
+        fixture += swift_fragment(pane, "public init(tab:") + "\n}\n"
+        fixture += swift_fragment(profile, "func localProfilePanes") + "\n"
+        fixture += r'''
+var chat = LocalDemoChat()
+chat.publications = [LocalDemoPublication(id: 1, thumbnail: "image", timestamp: 1, videoDuration: nil)]
+chat.gifts = [LocalDemoGift(title: "Gift", slug: nil, data: Data())]
+assert(localProfilePanes(chat) == [.stories, .gifts, .media, .savedMessages])
+chat.mainProfileTab = TelegramProfileTab.gifts.rawValue
+assert(localProfilePanes(chat) == [.gifts, .stories, .media, .savedMessages])
+chat.mainProfileTab = TelegramProfileTab.media.rawValue
+assert(localProfilePanes(chat) == [.media, .stories, .gifts, .savedMessages])
+chat.publicationsFirst = false; chat.mainProfileTab = TelegramProfileTab.posts.rawValue
+assert(localProfilePanes(chat).first == .stories)
+let restored = try JSONDecoder().decode(LocalDemoChat.self, from: JSONEncoder().encode(chat))
+assert(localProfilePanes(restored).first == .stories)
+chat.mainProfileTab = TelegramProfileTab.gifts.rawValue; chat.gifts = []
+assert(localProfilePanes(chat) == [.stories, .media, .savedMessages])
+chat.publications = nil; chat.publicationImportReport = LocalDemoPublicationImportReport()
+assert(localProfilePanes(chat).contains(.stories))
+chat.publicationImportReport = nil
+assert(localProfilePanes(chat) == [.media, .savedMessages])
+'''
+        self.run_swift(fixture)
+
     def test_publication_preview_copies_files_between_stores(self):
         editor = (ROOT / "submodules/TelegramUI/Sources/LocalChatProfileController.swift").read_text(encoding="utf-8")
         copy = swift_fragment(editor, "if var publications = chat.publications")

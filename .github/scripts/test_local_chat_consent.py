@@ -24,19 +24,29 @@ final class AccountContext { let sharedContext = Shared() }
 enum ActionKind { case genericAction, defaultAction }
 struct TextAlertAction { let type: ActionKind; let title: String; let action: () -> Void }
 enum Surface { case window(Root); enum Root { case root } }
-class ViewController { var alert: Alert?; func present(_ alert: Alert, in surface: Surface) { self.alert = alert } }
+class ViewController { var alert: Alert?; var navigationController: AnyObject?; var pushed = 0; func present(_ alert: Alert, in surface: Surface) { self.alert = alert }; func push(_ controller: ViewController) { pushed += 1 } }
+class NavigationController { func popViewController(animated: Bool) -> ViewController? { nil } }
 final class Alert: ViewController { let text: String; let actions: [TextAlertAction]; init(text: String, actions: [TextAlertAction]) { self.text = text; self.actions = actions } }
 func textAlertController(context: AccountContext, title: String?, text: String, actions: [TextAlertAction]) -> Alert { Alert(text: text, actions: actions) }
 let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { try? FileManager.default.removeItem(at: root) }
 var storeOpened = 0
 var editorOpened = 0
+var lastEditorChat: LocalDemoChat?
 func localChatStore(_ context: AccountContext) throws -> LocalDemoStore { storeOpened += 1; return try LocalDemoStore(directory: root) }
-func localProfileEditor(context: AccountContext, store: LocalDemoStore, chat: LocalDemoChat, create: Bool, completed: @escaping (LocalDemoStore, UUID) -> Void) -> ViewController { assert(create); editorOpened += 1; return ViewController() }
+func localProfileEditor(context: AccountContext, store: LocalDemoStore, chat: LocalDemoChat, create: Bool, completed: @escaping (LocalDemoStore, UUID) -> Void) -> ViewController { assert(chat.publicationCopyConsentVersion == LocalChatCreationConsent.version); editorOpened += 1; lastEditorChat = chat; return ViewController() }
 '''
         fixture += swift_fragment(consent, "final class LocalChatCreationConsent") + "\n"
         fixture += swift_fragment(consent, "func requestLocalChatCreationConsent") + "\n"
         fixture += swift_fragment(editor, "func localChatCreateController") + "\n"
+        edit_route = editor[editor.index("        case .edit:"):editor.index("        case .mute:")]
+        fixture += r'''
+enum EditAction { case edit, mute }
+struct Contents { let store: LocalDemoStore }
+func openEdit(_ chat: LocalDemoChat, controller: ViewController, context: AccountContext) {
+    let contents = Contents(store: try! LocalDemoStore(directory: root))
+    switch EditAction.edit {
+''' + edit_route + "\ncase .mute: break\n}\n}\n"
         fixture += r'''
 let context = AccountContext()
 let owner = ViewController()
@@ -50,6 +60,7 @@ func request(_ controller: ViewController) {
 }
 request(owner)
 assert(owner.alert!.text.contains("вымышленную") && owner.alert!.text.contains("мошенничества"))
+assert(owner.alert!.text.contains("разрешение автора") && owner.alert!.text.contains("публикаций"))
 assert(approvals == 0 && editorOpened == 0 && storeOpened == 0)
 owner.alert!.actions[0].action()
 owner.alert!.actions[1].action()
@@ -71,8 +82,31 @@ assert(approvals == 1)
 context.sharedContext.currentPresentationData.value.strings.baseLanguageCode = "en"
 request(owner)
 assert(owner.alert!.text.contains("fictional") && owner.alert!.text.contains("fraud"))
+assert(owner.alert!.text.contains("author’s permission") && owner.alert!.text.contains("publications"))
 owner.alert!.actions[0].action()
 assert(editorOpened == 1)
+'''
+        fixture += r'''
+let oldChat = LocalDemoChat()
+let beforeEditing = editorOpened
+openEdit(oldChat, controller: owner, context: context)
+assert(editorOpened == beforeEditing && oldChat.publicationCopyConsentVersion == nil)
+owner.alert!.actions[0].action(); owner.alert!.actions[1].action()
+assert(editorOpened == beforeEditing)
+openEdit(oldChat, controller: owner, context: context)
+owner.alert!.actions[1].action(); owner.alert!.actions[1].action()
+assert(editorOpened == beforeEditing + 1)
+let acceptedChat = lastEditorChat!
+assert(acceptedChat.publicationCopyConsentVersion == LocalChatCreationConsent.version)
+assert(oldChat.publicationCopyConsentVersion == nil)
+openEdit(acceptedChat, controller: owner, context: context)
+assert(editorOpened == beforeEditing + 2)
+var editOwner: ViewController? = ViewController()
+openEdit(oldChat, controller: editOwner!, context: context)
+let abandonedEdit = editOwner!.alert!
+editOwner = nil
+abandonedEdit.actions[1].action()
+assert(editorOpened == beforeEditing + 2)
 '''
         save = swift_fragment(editor, "try store.update { chats in")
         fixture += "\nlet store = try LocalDemoStore(directory: root)\nvar chat = LocalDemoChat()\nchat.firstName = \"Profile\"\nvar create = false\nvar saved = false\n" + save + "\nassert(!saved && store.chats.isEmpty)\ncreate = true\n" + save + "\nassert(saved && store.chats.count == 1)\ntry store.update { $0.removeAll() }\ncreate = false; saved = false\n" + save + "\nassert(!saved && store.chats.isEmpty)\n"
@@ -92,6 +126,9 @@ class LocalChatConsentWiringTests(unittest.TestCase):
         self.assertIn("requestLocalChatCreationConsent(context:", entry)
         self.assertIn("approved: { [weak self] consent in", entry)
         self.assertIn("consent: consent, completed:", entry)
+        editor = (ROOT / "submodules/TelegramUI/Sources/LocalChatProfileController.swift").read_text(encoding="utf-8")
+        self.assertNotIn(".toggle(9,", editor)
+        self.assertIn("includePublications = chat.publicationCopyConsentVersion == LocalChatCreationConsent.version", editor)
         sources = list((ROOT / "submodules/TelegramUI/Sources").rglob("*.swift"))
         self.assertEqual(sum(p.read_text(encoding="utf-8").count("localChatCreateController(context:") for p in sources), 2)
 
