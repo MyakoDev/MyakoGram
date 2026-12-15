@@ -421,6 +421,11 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
     )
     
     let continueHandling: () -> Void = {
+        if let scheme = parsedUrl.scheme, scheme == context.sharedContext.applicationBindings.appSpecificScheme, parsedUrl.host?.lowercased() == "open" {
+            // iOS has already foregrounded the app. This route deliberately
+            // ignores parameters and must not resolve a Telegram deep link.
+            return
+        }
         if let scheme = parsedUrl.scheme, (scheme == "tg" || scheme == context.sharedContext.applicationBindings.appSpecificScheme) {
             if parsedUrl.host == "tonsite" {
                 if let value = URL(string: "tonsite:/" + parsedUrl.path) {
