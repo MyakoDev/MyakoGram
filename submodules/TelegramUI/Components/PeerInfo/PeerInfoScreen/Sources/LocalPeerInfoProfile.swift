@@ -155,7 +155,7 @@ extension PeerInfoScreenNode {
             }))
         ]
         var items: [ContextMenuItem] = local.chat?.editingHidden == true ? [] : editingItems
-        items.insert(.action(ContextMenuActionItem(text: local.chat?.editingHidden == true ? (ru ? "Показать режим редактирования" : "Show Editing Mode") : (ru ? "Скрыть режим редактирования" : "Hide Editing Mode"), action: { [weak controller] c, _ in
+        items.insert(.action(ContextMenuActionItem(text: local.chat?.editingHidden == true ? (ru ? "Показать режим редактирования" : "Show Editing Mode") : (ru ? "Скрыть режим редактирования" : "Hide Editing Mode"), icon: { _ in return nil }, action: { [weak controller] c, _ in
             c?.dismiss { if let controller { local.action(controller, .toggleEditing) } }
         })), at: 0)
         let menu = makeContextController(presentationData: self.presentationData, source: .reference(PeerInfoContextReferenceContentSource(controller: controller, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
