@@ -1143,3 +1143,37 @@ LocalChatCreationConsent.notice RU/EN теперь явно подтвержда
 
 
 Перед нативной проверкой обнаружен и исправлен риск производительности нового NFT-cover: декодирование до 200 полных gift snapshot при каждом update заголовка/кадре прокрутки заменено ограниченным кешем и подготовкой максимум 12 pinned snapshot лишь при изменении списка. Набор кеша очищается при удалении подарков. Снежинки получили нейтральный/сиреневый цвет для видимости и на светлой теме. Первый короткий preflight №13 https://github.com/MyakoDev/MyakoGram/actions/runs/49601953972 был создан на 466f801b9549fc0a3d51e86de6d25715ddb8fd38 и по последнему чтению ещё не получил runner; он отменяется, чтобы проверить окончательный коммит вместо старого. Полная IPA ещё не запускалась.
+
+
+Короткая проверка окончательного кода №14 https://github.com/MyakoDev/MyakoGram/actions/runs/49602551975 принята HTTP 204 на 3668fd60a57c3c92cc6170f4d56e9421ff86c435. Она завершилась до первого шага: job 152749565325 cancelled, steps=[], annotation "The job was not acquired by Runner of type hosted even after multiple attempts". Это инфраструктурный отказ выделения macOS, а не ошибка Swift; ни один нативный тест №14 не исполнялся. №13 ранее отменён отдельным POST HTTP 202 и подтвердился cancelled до запуска шагов. Новых коротких запросов после отказа №14 не отправляется. Эти же нативные тесты уже включены в начало штатного полного workflow перед Warm public Bazel cache; разрешённая одна IPA будет запущена с ними. Повторный запуск полного workflow ещё не использован.
+
+В финальном аудите кеша перенесён map screenData после deliverOnMainQueue: создание/чтение кеша NFT теперь на одном UI-потоке даже при обновлении LocalDemoStore с другого потока. Набор API/зависимостей не меняется. Локальный синтаксис этого файла проверяется повторно; повторное выполнение неизменных Python-проверок не выдаётся за нативный результат. Детали блокировки, реальное воспроизведение NFT/реакций/музыки, год, сохранение, режим без редакторских контролов, отсутствие списаний и поведение снежинок на iPhone ещё не проверены.
+
+Точные изменённые файлы этапа (кроме PROJECT_HISTORY.md):
+- `.github/scripts/test_local_chat_consent.py`
+- `.github/scripts/test_local_demo_chats.py`
+- `submodules/AccountContext/Sources/ChatController.swift`
+- `submodules/SettingsUI/Sources/WhiteGramSettingsController.swift`
+- `submodules/TelegramCore/Sources/Settings/MyakoGramLocalChatRendering.swift`
+- `submodules/TelegramCore/Sources/Settings/MyakoGramLocalChats.swift`
+- `submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/Sources/ChatTextInputPanelNode.swift`
+- `submodules/TelegramUI/Components/ChatEntityKeyboardInputNode/Sources/ChatEntityKeyboardInputNode.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent/Sources/PeerInfoGiftsCoverComponent.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoPaneNode.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoProfile.swift`
+- `submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoHeaderNode.swift`
+- `submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift`
+- `submodules/TelegramUI/Sources/Chat/ChatControllerReport.swift`
+- `submodules/TelegramUI/Sources/ChatController.swift`
+- `submodules/TelegramUI/Sources/ChatControllerContentData.swift`
+- `submodules/TelegramUI/Sources/LocalChatAssetPicker.swift`
+- `submodules/TelegramUI/Sources/LocalChatContents.swift`
+- `submodules/TelegramUI/Sources/LocalChatMessageMenu.swift`
+- `submodules/TelegramUI/Sources/LocalChatPeerBlockTimer.swift`
+- `submodules/TelegramUI/Sources/LocalChatProfileController.swift`
+- `submodules/TelegramUI/Sources/LocalChatProfileImport.swift`
+- `submodules/TelegramUI/Sources/MyakoGramSnowView.swift`
+- `submodules/TelegramUI/Sources/TelegramRootController.swift`
+- `submodules/TelegramUIPreferences/Sources/MyakoGramSnowSettings.swift`
+
+На iPhone после новой IPA: повторный импорт с включённым локальным прокси и разрешением автора в начальном согласии; NFT вокруг аватара/статус, generic sender vs unique без sender, custom/Premium reaction и её замена/удаление после перезапуска; обе блокировки и снятие, возврат аватара и presence; пустой/non-empty posts и порядок; музыка без проигрывания; Stars placeholder/подтверждение для своих сообщений и отсутствие баланса/покупок/списания; скрытие второй стрелки/даты/отправителя/входящего стикера и обратное включение; дата 2032-02-29, минимум таймера и перезапуск; снежинки 0/35/100, светлая/тёмная тема, Reduce Motion, Low Power Mode и уход в фон; отмена и повторное согласие при новом создании. Существующие отправка текста/фото/видео через DC2/DC4 должны быть отдельно перепроверены физически. Работа фона с реальными сообщениями не объявляется исправленной без APNs прав и серверной настройки.

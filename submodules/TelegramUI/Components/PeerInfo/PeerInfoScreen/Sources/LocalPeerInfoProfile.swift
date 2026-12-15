@@ -55,6 +55,7 @@ public final class LocalPeerInfoProfile {
 
     func screenData(context: AccountContext) -> Signal<PeerInfoScreenData, NoError> {
         return combineLatest(context.sharedContext.presentationData, store.updates)
+        |> deliverOnMainQueue
         |> map { [self] presentationData, chats -> PeerInfoScreenData in
             var chat = chats.first { $0.id == self.id } ?? LocalDemoChat()
             chat.id = self.id
