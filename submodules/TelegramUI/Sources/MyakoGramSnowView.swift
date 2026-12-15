@@ -49,7 +49,7 @@ final class MyakoGramSnowView: UIView {
             cell.velocityRange = 12; cell.emissionLongitude = .pi / 2; cell.emissionRange = .pi / 8
             cell.scale = depth == 0 ? 0.22 : 0.4; cell.scaleRange = 0.12
             cell.spinRange = 1.2; cell.alphaSpeed = -0.035
-            cell.color = UIColor(white: 1, alpha: depth == 0 ? 0.5 : 0.8).cgColor
+            cell.color = (depth == 0 ? UIColor(white: 0.7, alpha: 0.5) : UIColor(red: 0.72, green: 0.6, blue: 0.95, alpha: 0.8)).cgColor
             return cell
         }
         self.layer.addSublayer(layer); emitter = layer

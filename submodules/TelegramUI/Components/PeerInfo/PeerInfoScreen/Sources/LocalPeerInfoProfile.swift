@@ -30,6 +30,9 @@ public final class LocalPeerInfoProfile {
     public enum Action { case edit, delete, contact, block, peerBlock, addGift, mute, search, call, toggleEditing, openMessage(Int32), gift(UUID) }
     let store: LocalDemoStore
     let id: UUID
+    private var snapshotSource: [LocalDemoGift]?
+    private var snapshotCache: [UUID: (LocalDemoGift, ProfileGiftsContext.State.StarGift)] = [:]
+    private(set) var pinnedGiftSnapshots: [ProfileGiftsContext.State.StarGift] = []
     let action: (ViewController, Action) -> Void
     var chat: LocalDemoChat? { store.chats.first { $0.id == id } }
 
@@ -44,7 +47,8 @@ public final class LocalPeerInfoProfile {
         return EnginePeer(peer)
     }
     func giftSnapshot(_ gift: LocalDemoGift) -> ProfileGiftsContext.State.StarGift? {
-        if let data = gift.profileData, let snapshot = try? JSONDecoder().decode(ProfileGiftsContext.State.StarGift.self, from: data) { return snapshot }
+        if let cached = snapshotCache[gift.id], cached.0 == gift { return cached.1 }
+        if let data = gift.profileData, let snapshot = try? JSONDecoder().decode(ProfileGiftsContext.State.StarGift.self, from: data) { snapshotCache[gift.id] = (gift, snapshot); return snapshot }
         guard let value = try? JSONDecoder().decode(StarGift.self, from: gift.data) else { return nil }
         return ProfileGiftsContext.State.StarGift(gift: value, reference: nil, fromPeer: nil, date: 0, text: nil, entities: nil, nameHidden: true, savedToProfile: true, pinnedToTop: false, convertStars: nil, canUpgrade: false, canExportDate: nil, upgradeStars: nil, transferStars: nil, canTransferDate: nil, canResaleDate: nil, collectionIds: nil, prepaidUpgradeHash: nil, upgradeSeparate: false, dropOriginalDetailsStars: nil, number: nil, isRefunded: false, canCraftAt: nil)
     }
@@ -54,6 +58,12 @@ public final class LocalPeerInfoProfile {
         |> map { [self] presentationData, chats -> PeerInfoScreenData in
             var chat = chats.first { $0.id == self.id } ?? LocalDemoChat()
             chat.id = self.id
+            if snapshotSource != chat.gifts {
+                snapshotSource = chat.gifts
+                let ids = Set((chat.gifts ?? []).map(\.id))
+                snapshotCache = snapshotCache.filter { ids.contains($0.key) }
+                pinnedGiftSnapshots = Array((chat.gifts ?? []).compactMap { giftSnapshot($0) }.filter { $0.pinnedToTop }.prefix(12))
+            }
             let peer = self.store.localPeer(chat)
             let presence: TelegramUserPresence
             if chat.blockedByPeer == true { presence = TelegramUserPresence(status: .none, lastActivity: 0) }

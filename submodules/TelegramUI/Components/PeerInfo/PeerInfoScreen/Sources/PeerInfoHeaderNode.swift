@@ -2498,7 +2498,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         }
         
         if (profileGiftsContext != nil || screenData?.localProfile != nil), let peer {
-            let localGifts = screenData?.localProfile.map { local in (local.chat?.gifts ?? []).compactMap { local.giftSnapshot($0) } }
+            let localGifts = screenData?.localProfile.map { $0.pinnedGiftSnapshots }
             let excludedGiftId: Int64?
             if case let .starGift(id, _, _, _, _, _, _, _, _)? = peer.emojiStatus?.content { excludedGiftId = id } else { excludedGiftId = nil }
             let giftsCoverSize = self.giftsCover.update(
