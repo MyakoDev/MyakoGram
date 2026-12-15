@@ -71,6 +71,7 @@ jobs:
           python3 -m unittest discover -s .github/scripts -p 'test_text_formatting.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_push_environment.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_app_url_scheme.py' -v
+          python3 -m unittest discover -s .github/scripts -p 'test_myako_push_settings.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_message_archive.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_proxy_bootstrap.py' -v
           python3 -m unittest discover -s .github/scripts -p 'test_local_demo_chats.py' -v

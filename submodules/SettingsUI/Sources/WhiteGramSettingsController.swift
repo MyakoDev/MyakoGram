@@ -114,6 +114,7 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
     case messageArchive
     case webSocketProxy
     case snow
+    case myakoPush
     
     func title(strings: PresentationStrings) -> String {
         switch self {
@@ -139,6 +140,8 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return whiteGramString(strings, ru: "Встроенный прокси", en: "Built-in Proxy")
         case .snow:
             return whiteGramString(strings, ru: "Падающие снежинки", en: "Falling Snowflakes")
+        case .myakoPush:
+            return whiteGramString(strings, ru: "Уведомления", en: "Notifications")
         }
     }
     
@@ -166,6 +169,8 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return PresentationResourcesSettings.settings
         case .snow:
             return PresentationResourcesSettings.appearance
+        case .myakoPush:
+            return PresentationResourcesSettings.notifications
         }
     }
 }
@@ -269,6 +274,8 @@ public func whiteGramSettingsController(context: AccountContext) -> ViewControll
                 pushController?(myakoGramWebSocketProxyController(context: context))
             case .snow:
                 pushController?(myakoGramSnowSettingsController(context: context))
+            case .myakoPush:
+                pushController?(myakoGramPushSettingsController(context: context))
             }
         }
     )
