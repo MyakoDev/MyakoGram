@@ -1679,7 +1679,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             self.openMessageReactionContextMenu(message: message, sourceView: sourceView, gesture: gesture, value: value)
         }, updateMessageReaction: { [weak self] initialMessage, reaction, force, sourceView in
             if let local = self?.localChatContents {
-                local.updateMessage(initialMessage.id) { $0.reaction = $0.reaction.isEmpty ? "❤️" : "" }
+                local.updateMessage(initialMessage.id) { $0.reaction = $0.reaction.isEmpty && $0.reactionFileData == nil ? "❤️" : ""; $0.reactionFileData = nil }
                 return
             }
             guard let strongSelf = self else {
@@ -8516,7 +8516,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             return message.withUpdatedAttributes { attributes in
                 var attributes = attributes
                 
-                if let sendPaidMessageStars = self.presentationInterfaceState.sendPaidMessageStars {
+                if let sendPaidMessageStars = self.presentationInterfaceState.sendPaidMessageStars, self.localChatContents == nil {
                     var effectivePostpone = postpone
                     for i in (0 ..< attributes.count).reversed() {
                         if let paidStarsMessageAttribute = attributes[i] as? PaidStarsMessageAttribute {

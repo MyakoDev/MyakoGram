@@ -35,6 +35,7 @@ final class LocalChatProfileImport {
     private var avatar: URL?
     private var avatarDone = false
     private var giftsDone = false
+    private var giftsFinalizing = false
     private var partial = false
     init(context: AccountContext, store: LocalDemoStore, keepFile: @escaping (String) -> Void) {
         self.context = context; self.store = store; self.keepFile = keepFile
@@ -82,6 +83,10 @@ final class LocalChatProfileImport {
             chat.usernames = user.usernames.map { LocalDemoUsername(username: $0.username, flags: $0.flags.rawValue) }
             chat.displayId = String(user.id.id._internalGetInt64Value())
             chat.bio = (view.cachedData as? CachedUserData)?.about ?? ""
+            if let music = (view.cachedData as? CachedUserData)?.savedMusic {
+                let encoder = PostboxEncoder(); encoder.encodeRootObject(music); chat.profileMusicData = encoder.makeData()
+            }
+            chat.sendPaidMessageStars = (view.cachedData as? CachedUserData)?.sendPaidMessageStars.map { min(1_000_000, max(0, $0.value)) }
             chat.birthdayData = (view.cachedData as? CachedUserData)?.birthday.flatMap { try? JSONEncoder().encode($0) }
             chat.premium = user.flags.contains(.isPremium); chat.verified = user.flags.contains(.isVerified)
             chat.emojiStatusId = user.emojiStatus?.fileId; chat.profileColor = user.profileColor?.rawValue
@@ -229,7 +234,7 @@ final class LocalChatProfileImport {
             self.collectionsDone = true; self.finish()
         }))
         disposables.add((source.state |> deliverOnMainQueue).start(next: { [weak self, weak source] state in
-            guard let self, self.completion != nil, case let .ready(more, _) = state.dataState else { return }
+            guard let self, self.completion != nil, !self.giftsFinalizing, case let .ready(more, _) = state.dataState else { return }
             self.profile?.gifts = Array(state.gifts.filter { $0.savedToProfile }.prefix(200)).compactMap { value in
                 guard var gift = localChatGift(value.gift) else { return nil }
                 gift.profileData = try? JSONEncoder().encode(value)
@@ -239,7 +244,12 @@ final class LocalChatProfileImport {
                 return gift
             }
             if more && state.gifts.count < 200 { source?.loadMore(); return }
-            self.partial = self.partial || more; self.giftsDone = true; self.finish()
+            self.partial = self.partial || more; self.giftsFinalizing = true
+            guard let chat = self.profile else { self.giftsDone = true; self.finish(); return }
+            self.disposables.add(localChatCacheProfileMedia(context: self.context, chat: chat, completion: { [weak self] in
+                guard let self, self.completion != nil else { return }
+                self.giftsDone = true; self.finish()
+            }))
         }))
     }
 }

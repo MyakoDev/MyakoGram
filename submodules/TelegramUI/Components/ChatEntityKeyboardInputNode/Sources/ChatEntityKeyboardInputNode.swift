@@ -2948,7 +2948,7 @@ public final class EmojiContentPeekBehaviorImpl: EmojiContentPeekBehavior {
                                 let _ = interaction.sendSticker(fileReference, silentPosting, schedule, query, clearInput, sourceView, sourceRect, sourceLayer, bubbleUpEmojiOrStickersets)
                             }
                             
-                            if let local = strongSelf.localContents, !isLocked {
+                            if let local = strongSelf.localContents, !local.editingControlsHidden, !isLocked {
                                 menuItems.append(.action(ContextMenuActionItem(text: presentationData.strings.baseLanguageCode.hasPrefix("ru") ? "Отправить от имени собеседника" : "Send as Other Person", icon: { theme in
                                     generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Resend"), color: theme.contextMenu.primaryColor)
                                 }, action: { _, f in

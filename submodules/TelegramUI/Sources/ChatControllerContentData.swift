@@ -1886,6 +1886,7 @@ extension ChatControllerImpl {
                         self.state.renderedPeer = RenderedPeer(peerId: peer.id, peers: peers, associatedMedia: [:])
                         self.state.infoAvatar = .peer(peer: EnginePeer(peer), imageOverride: nil, contextActionIsEnabled: false, accessibilityLabel: nil)
                         self.state.peerIsBlocked = local.chat?.blocked == true
+                        self.state.sendPaidMessageStars = local.chat?.sendPaidMessageStars.flatMap { value in value > 0 ? StarsAmount(value: min(value, 1_000_000), nanos: 0) : nil }
                         let titlePeer = ChatTitleContent.PeerData(peerId: peer.id, peer: peer, isContact: local.chat?.isContact == true, isSavedMessages: false, notificationSettings: nil, peerPresences: [peer.id: local.titlePresence], cachedData: nil)
                         self.state.chatTitleContent = .peer(peerView: titlePeer, customTitle: nil, customSubtitle: local.customTitleSubtitle, onlineMemberCount: (total: nil, recent: nil), isScheduledMessages: false, isMuted: nil, customMessageCount: nil, isEnabled: true)
                     }

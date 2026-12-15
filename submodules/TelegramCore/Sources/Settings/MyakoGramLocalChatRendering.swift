@@ -21,7 +21,7 @@ public extension LocalDemoStore {
 
     func localPeer(_ chat: LocalDemoChat) -> TelegramUser {
         var photo: [TelegramMediaImageRepresentation] = []
-        if let token = chat.avatar, let url = try? file(token) {
+        if chat.blockedByPeer != true, let token = chat.avatar, let url = try? file(token) {
             photo = [TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: 640, height: 640), resource: LocalFileReferenceMediaResource(localFilePath: url.path, randomId: Self.resourceNumber(token)), progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)]
         }
         var flags: UserInfoFlags = []
@@ -44,7 +44,11 @@ public extension LocalDemoStore {
         for (index, record) in chat.visibleMessages.enumerated() {
             var attributes: [MessageAttribute] = []
             if let data = record.entityData, let value = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? TextEntitiesMessageAttribute { attributes.append(value) }
-            if !record.reaction.isEmpty { attributes.append(ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [MessageReaction(value: .builtin(record.reaction), count: 1, chosenOrder: 0)], recentPeers: [], topPeers: [])) }
+            let reactionFile = record.reactionFileData.flatMap { PostboxDecoder(buffer: MemoryBuffer(data: $0)).decodeRootObject() as? TelegramMediaFile }
+            if reactionFile != nil || !record.reaction.isEmpty {
+                let reaction: MessageReaction.Reaction = reactionFile.map { .custom($0.fileId.id) } ?? .builtin(record.reaction)
+                attributes.append(ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [MessageReaction(value: reaction, count: 1, chosenOrder: 0)], recentPeers: [], topPeers: []))
+            }
             if let replyId = record.replyTo, let replyIndex = recordIndices[replyId], chat.messages[replyIndex].scheduledAt == nil {
                 let reply = chat.messages[replyIndex]
                 attributes.append(ReplyMessageAttribute(messageId: MessageId(peerId: peer.id, namespace: Namespaces.Message.Local, id: reply.localIndex ?? Int32(replyIndex + 1)), threadMessageId: nil, quote: nil, isQuote: false, innerSubject: nil))
@@ -61,6 +65,7 @@ public extension LocalDemoStore {
             }
             let number = record.localIndex ?? Int32(index + 1)
             var inlineMedia: [MediaId: Media] = [:]
+            if let reactionFile { inlineMedia[reactionFile.fileId] = reactionFile }
             for data in record.inlineMediaData ?? [] {
                 if let item = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? Media, let id = item.id { inlineMedia[id] = item }
             }

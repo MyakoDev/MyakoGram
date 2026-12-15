@@ -2497,13 +2497,18 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             }
         }
         
-        if let profileGiftsContext, let peer {
+        if (profileGiftsContext != nil || screenData?.localProfile != nil), let peer {
+            let localGifts = screenData?.localProfile.map { local in (local.chat?.gifts ?? []).compactMap { local.giftSnapshot($0) } }
+            let excludedGiftId: Int64?
+            if case let .starGift(id, _, _, _, _, _, _, _, _)? = peer.emojiStatus?.content { excludedGiftId = id } else { excludedGiftId = nil }
             let giftsCoverSize = self.giftsCover.update(
                 transition: ComponentTransition(transition),
                 component: AnyComponent(PeerInfoGiftsCoverComponent(
                     context: self.context,
                     peerId: peer.id,
                     giftsContext: profileGiftsContext,
+                    localGifts: localGifts,
+                    excludedGiftId: excludedGiftId,
                     hasBackground: hasBackground,
                     avatarCenter: apparentAvatarFrame.center,
                     avatarSize: apparentAvatarFrame.size,
@@ -2516,6 +2521,11 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                     bottomHeight: !buttonKeys.isEmpty ? 81.0 : 30.0,
                     action: { [weak self] gift in
                         guard let self, case let .unique(gift) = gift.gift else {
+                            return
+                        }
+                        if let local = screenData?.localProfile {
+                            guard let record = local.chat?.gifts?.first(where: { $0.slug == gift.slug }), let controller = self.context.sharedContext.mainWindow?.viewController as? ViewController else { return }
+                            local.action(controller, .gift(record.id))
                             return
                         }
                         self.openUniqueGift?(self.view, gift.slug)
@@ -2665,7 +2675,7 @@ final class PeerInfoHeaderNode: ASDisplayNode {
                         ),
                         minSize: CGSize(width: backgroundFrame.width, height: musicHeight),
                         action: { [weak self] in
-                            self?.displaySavedMusic?()
+                            if screenData?.localProfile == nil { self?.displaySavedMusic?() }
                         }
                     )
                 ),

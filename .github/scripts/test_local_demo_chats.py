@@ -531,11 +531,77 @@ assert(localProfilePanes(restored).first == .stories)
 chat.mainProfileTab = TelegramProfileTab.gifts.rawValue; chat.gifts = []
 assert(localProfilePanes(chat) == [.stories, .media, .savedMessages])
 chat.publications = nil; chat.publicationImportReport = LocalDemoPublicationImportReport()
-assert(localProfilePanes(chat).contains(.stories))
+assert(!localProfilePanes(chat).contains(.stories))
 chat.publicationImportReport = nil
 assert(localProfilePanes(chat) == [.media, .savedMessages])
 '''
         self.run_swift(fixture)
+
+    def test_calendar_year_and_snow_settings_bounds(self):
+        picker = (ROOT / "submodules/TelegramUI/Sources/LocalChatAssetPicker.swift").read_text(encoding="utf-8")
+        settings = (ROOT / "submodules/TelegramUIPreferences/Sources/MyakoGramSnowSettings.swift").read_text(encoding="utf-8")
+        self.run_swift(settings + "\n" + swift_fragment(picker, "func localChatCombinedDate") + r'''
+var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+let day = calendar.date(from: DateComponents(year: 2032, month: 2, day: 29))!
+let time = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1, hour: 18, minute: 37))!
+let date = localChatCombinedDate(day: day, time: time, minimum: nil, calendar: calendar)
+let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: date)
+assert(parts.year == 2032 && parts.month == 2 && parts.day == 29 && parts.hour == 18 && parts.minute == 37)
+let minimum = day.addingTimeInterval(23 * 3600)
+assert(localChatCombinedDate(day: day, time: time, minimum: minimum, calendar: calendar) == minimum)
+var snow = MyakoGramSnowSettings()
+assert(!snow.enabled && snow.effectiveCount == 35)
+snow.count = -100; assert(snow.effectiveCount == 0)
+snow.count = 100000; assert(snow.effectiveCount == 100)
+snow.enabled = true; snow.count = 60
+let restoredSnow = try JSONDecoder().decode(MyakoGramSnowSettings.self, from: JSONEncoder().encode(snow))
+assert(restoredSnow == snow)
+''')
+
+    def test_local_paid_confirmation_never_uses_account_context(self):
+        paid = (ROOT / "submodules/TelegramUI/Sources/Chat/ChatControllerPaidMessage.swift").read_text(encoding="utf-8")
+        local = swift_fragment(paid, "if let local = self.localChatContents")
+        self.run_swift(r'''
+struct StarsAmount { let value: Int64; let nanos: Int32 }
+struct EnginePeer { init(_ peer: Int) {} }
+struct EngineRenderedPeer { init(peer: EnginePeer) {} }
+struct Surface { enum Root { case root }; static func window(_ root: Root) -> Surface { Surface() } }
+final class Alert { let pay: () -> Void; init(_ pay: @escaping () -> Void) { self.pay = pay } }
+var confirmations = 0
+func chatMessagePaymentAlertController(context: Any?, presentationData: Int, updatedPresentationData: Int?, peers: [EngineRenderedPeer], count: Int32, amount: StarsAmount, totalAmount: StarsAmount?, hasCheck: Bool, navigationController: Any?, completion: @escaping (Bool) -> Void) -> Alert {
+    assert(context == nil && navigationController == nil && !hasCheck && count > 0)
+    assert(amount.value == 25)
+    confirmations += 1
+    return Alert { completion(false) }
+}
+final class Local {
+    var chat: LocalDemoChat? = LocalDemoChat()
+    var sendingOutgoing = true
+    var localPeer: Int { 1 }
+}
+final class Controller {
+    var localChatContents: Local? = Local()
+    var presentationData = 0
+    var alert: Alert?
+    func present(_ value: Alert, in surface: Surface) { alert = value }
+    func check(count: Int32 = 1, completion: @escaping (Bool) -> Void) {
+''' + local + r'''
+        fatalError("Local path entered the real payment flow")
+    }
+}
+let controller = Controller()
+var sends = 0
+controller.check { _ in sends += 1 }
+assert(sends == 1 && confirmations == 0)
+controller.localChatContents!.chat!.sendPaidMessageStars = 25
+controller.check { postpone in assert(!postpone); sends += 1 }
+assert(confirmations == 1 && sends == 1)
+controller.alert!.pay()
+assert(sends == 2)
+controller.localChatContents!.sendingOutgoing = false
+controller.check { _ in sends += 1 }
+assert(confirmations == 1 && sends == 3)
+''')
 
     def test_publication_preview_copies_files_between_stores(self):
         editor = (ROOT / "submodules/TelegramUI/Sources/LocalChatProfileController.swift").read_text(encoding="utf-8")
@@ -698,6 +764,8 @@ let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().
 defer { try? FileManager.default.removeItem(at: root) }
 let store = try LocalDemoStore(directory: root)
 var chat = LocalDemoChat(); chat.firstName = "Profile"; chat.muted = true
+chat.profileMusicData = Data([7]); chat.sendPaidMessageStars = 25; chat.editingHidden = true
+chat.messages = [LocalDemoMessage()]; chat.messages[0].reactionFileData = Data([8]); chat.messages[0].reaction = "⭐"
 chat.birthdayData = Data([1, 2]); chat.giftCollections = [LocalDemoGiftCollection(id: 7, title: "Hearts")]
 var gift = LocalDemoGift(title: "Heart", slug: nil, data: Data([3])); gift.profileData = Data([4]); gift.senderData = Data([5])
 chat.gifts = [gift]
@@ -705,9 +773,12 @@ try store.update { $0 = [chat] }
 let restored = try LocalDemoStore(directory: root)
 assert(restored.chats[0] == store.chats[0])
 assert(restored.chats[0].gifts![0].senderData == Data([5]))
+assert(restored.chats[0].profileMusicData == Data([7]) && restored.chats[0].sendPaidMessageStars == 25 && restored.chats[0].editingHidden == true)
+assert(restored.chats[0].messages[0].reactionFileData == Data([8]))
 var snapshot = LocalDemoChat(); snapshot.birthdayData = Data([9]); snapshot.giftCollections = []
 let id = chat.id; chat.applyPublicProfile(snapshot)
 assert(chat.id == id && chat.muted == true && chat.birthdayData == Data([9]) && chat.giftCollections!.isEmpty)
+assert(chat.editingHidden == true && chat.profileMusicData == nil && chat.sendPaidMessageStars == nil)
 ''')
 
     def test_new_fields_reserved_media_and_notifications(self):
@@ -749,6 +820,17 @@ assert(!fm.fileExists(atPath: abandonedURL.path))
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("xcrun"), "iPhoneOS SDK requires macOS")
 class LocalDemoEditorTypes(unittest.TestCase):
+    def test_snow_view_iphoneos_sdk(self):
+        sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+        settings = ROOT / "submodules/TelegramUIPreferences/Sources/MyakoGramSnowSettings.swift"
+        view = ROOT / "submodules/TelegramUI/Sources/MyakoGramSnowView.swift"
+        with tempfile.TemporaryDirectory() as temp:
+            module = Path(temp) / "TelegramUIPreferences.swiftmodule"
+            result = subprocess.run(["xcrun", "swiftc", "-emit-module", "-module-name", "TelegramUIPreferences", "-swift-version", "5", "-target", "arm64-apple-ios13.0", "-sdk", sdk, str(settings), "-emit-module-path", str(module)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk, "-I", temp, str(view)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_device_notification_apis(self):
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
         source = (ROOT / "submodules/TelegramUI/Sources/LocalChatNotifications.swift").read_text(encoding="utf-8")

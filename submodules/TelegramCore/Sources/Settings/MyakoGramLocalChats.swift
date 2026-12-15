@@ -10,6 +10,7 @@ public struct LocalDemoMessage: Codable, Equatable {
     public var read = true
     public var replyTo: UUID?
     public var reaction = ""
+    public var reactionFileData: Data?
     public var attachment: String?
     public var video = false
     public var width: Int32 = 640
@@ -144,6 +145,9 @@ public struct LocalDemoChat: Codable, Equatable {
     public var mainProfileTab: Int32?
     public var publicationImportReport: LocalDemoPublicationImportReport?
     public var publicationCopyConsentVersion: Int?
+    public var profileMusicData: Data?
+    public var sendPaidMessageStars: Int64?
+    public var editingHidden: Bool?
     public var muted: Bool?
     public var notificationsEnabled: Bool?
     public var messages: [LocalDemoMessage] = []
@@ -168,6 +172,7 @@ public struct LocalDemoChat: Codable, Equatable {
         collectibleColorData = source.collectibleColorData
         backgroundEmojiId = source.backgroundEmojiId; profileBackgroundEmojiId = source.profileBackgroundEmojiId
         birthdayData = source.birthdayData
+        profileMusicData = source.profileMusicData; sendPaidMessageStars = source.sendPaidMessageStars
         if let values = source.gifts { gifts = values }
         if let values = source.giftCollections { giftCollections = values }
         if let values = source.publications { publications = values; publicationsFirst = source.publicationsFirst }

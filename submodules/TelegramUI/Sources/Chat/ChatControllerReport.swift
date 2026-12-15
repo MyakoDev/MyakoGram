@@ -123,7 +123,10 @@ import AdsInfoScreen
 
 extension ChatControllerImpl {
     func unblockPeer() {
-        if let local = self.localChatContents { local.update { $0.setBlocked(false) }; return }
+        if let local = self.localChatContents {
+            if local.update({ $0.setBlocked(false) }) { self.updateChatPresentationInterfaceState(animated: true, interactive: true, { $0.updatedPeerIsBlocked(false) }) }
+            return
+        }
         guard case let .peer(peerId) = self.chatLocation else {
             return
         }

@@ -39,7 +39,7 @@ func localProfileEditor(context: AccountContext, store: LocalDemoStore, chat: Lo
         fixture += swift_fragment(consent, "final class LocalChatCreationConsent") + "\n"
         fixture += swift_fragment(consent, "func requestLocalChatCreationConsent") + "\n"
         fixture += swift_fragment(editor, "func localChatCreateController") + "\n"
-        edit_route = editor[editor.index("        case .edit:"):editor.index("        case .mute:")]
+        edit_route = editor[editor.index("        case .edit:"):editor.index("        case .toggleEditing:")]
         fixture += r'''
 enum EditAction { case edit, mute }
 struct Contents { let store: LocalDemoStore }

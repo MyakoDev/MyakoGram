@@ -16,6 +16,12 @@ import TelegramNotices
 
 extension ChatControllerImpl {
     func presentPaidMessageAlertIfNeeded(count: Int32 = 1, forceDark: Bool = false, alwaysAsk: Bool = false, completion: @escaping (Bool) -> Void) {
+        if let local = self.localChatContents {
+            guard local.sendingOutgoing, let value = local.chat?.sendPaidMessageStars, value > 0 else { completion(false); return }
+            let alert = chatMessagePaymentAlertController(context: nil, presentationData: self.presentationData, updatedPresentationData: nil, peers: [EngineRenderedPeer(peer: EnginePeer(local.localPeer))], count: max(1, count), amount: StarsAmount(value: min(value, 1_000_000), nanos: 0), totalAmount: nil, hasCheck: false, navigationController: nil, completion: { _ in completion(false) })
+            self.present(alert, in: .window(.root))
+            return
+        }
         guard let peer = self.presentationInterfaceState.renderedPeer?.peer.flatMap(EnginePeer.init) else {
             completion(false)
             return

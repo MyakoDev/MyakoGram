@@ -2337,7 +2337,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         var localContents: ChatLocalContentsProtocol?
         if case let .customChatContents(contents) = interfaceState.subject { localContents = contents as? ChatLocalContentsProtocol }
-        let localIncomingWidth: CGFloat = localContents != nil && interfaceState.interfaceState.editMessage == nil && (inputHasText || hasMediaDraft || hasForward || isEditingMedia) ? 40.0 : 0.0
+        let localIncomingWidth: CGFloat = localContents != nil && localContents?.editingControlsHidden != true && interfaceState.interfaceState.editMessage == nil && (inputHasText || hasMediaDraft || hasForward || isEditingMedia) ? 40.0 : 0.0
         sendActionButtonsSize.width += localIncomingWidth
         let voiceMessageButtonEnabled = WhiteGramChatSettings.current.voiceMessageButton
         

@@ -87,6 +87,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     private var presentationData: PresentationData
     private var currentShowCallsTab: Bool = true
     private var whiteGramTabSettingsObserver: NSObjectProtocol?
+    private var snowSettingsObserver: NSObjectProtocol?
+    private var snowView: MyakoGramSnowView?
     
     private var detailsPlaceholderNode: DetailsChatPlaceholderNode?
     
@@ -124,6 +126,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         })
         
         if context.sharedContext.applicationBindings.isMainApp {
+            self.snowSettingsObserver = NotificationCenter.default.addObserver(forName: MyakoGramSnowSettings.updatedNotification, object: nil, queue: .main) { [weak self] _ in self?.updateSnow() }
             self.whiteGramTabSettingsObserver = NotificationCenter.default.addObserver(forName: WhiteGramTabSettings.updatedNotification, object: nil, queue: .main, using: { [weak self] _ in
                 self?.applyWhiteGramTabSettings(transition: .animated(duration: 0.35, curve: .spring))
             })
@@ -154,6 +157,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         self.presentationDataDisposable?.dispose()
         self.applicationInFocusDisposable?.dispose()
         self.storyUploadEventsDisposable?.dispose()
+        if let snowSettingsObserver { NotificationCenter.default.removeObserver(snowSettingsObserver) }
         if let whiteGramTabSettingsObserver = self.whiteGramTabSettingsObserver {
             NotificationCenter.default.removeObserver(whiteGramTabSettingsObserver)
         }
@@ -207,6 +211,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
     
         super.containerLayoutUpdated(layout, transition: transition)
+        self.updateSnow()
+    }
+
+    private func updateSnow() {
+        guard self.isNodeLoaded else { return }
+        let settings = MyakoGramSnowSettings.current
+        guard settings.enabled else { snowView?.removeFromSuperview(); snowView = nil; return }
+        let snow = snowView ?? MyakoGramSnowView(frame: view.bounds)
+        if snow.superview == nil { snow.autoresizingMask = [.flexibleWidth, .flexibleHeight]; view.addSubview(snow); snowView = snow }
+        snow.frame = view.bounds; snow.update(settings); view.bringSubviewToFront(snow)
     }
     
     public func addRootControllers(showCallsTab: Bool) {

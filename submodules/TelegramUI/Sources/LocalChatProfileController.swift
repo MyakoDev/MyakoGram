@@ -233,6 +233,9 @@ func localChatProfileController(context: AccountContext, contents: LocalChatCont
                     openEditor(approvedChat)
                 })
             }
+        case .toggleEditing:
+            contents.sendingOutgoing = true
+            contents.update { $0.editingHidden = $0.editingHidden != true }
         case .mute:
             contents.update { $0.muted = $0.muted != true }
         case .call:
@@ -268,7 +271,7 @@ func localChatProfileController(context: AccountContext, contents: LocalChatCont
             if let slug = gift.slug {
                 items.append(ActionSheetButtonItem(title: ru ? "Скопировать ссылку" : "Copy Link", action: { [weak sheet] in UIPasteboard.general.string = "https://t.me/nft/" + slug; sheet?.dismissAnimated() }))
             }
-            items.append(ActionSheetButtonItem(title: data.strings.Common_Delete, color: .destructive, action: { [weak sheet] in contents.update { $0.gifts?.removeAll { $0.id == id } }; sheet?.dismissAnimated() }))
+if chat.editingHidden != true { items.append(ActionSheetButtonItem(title: data.strings.Common_Delete, color: .destructive, action: { [weak sheet] in contents.update { $0.gifts?.removeAll { $0.id == id } }; sheet?.dismissAnimated() })) }
             sheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [ActionSheetButtonItem(title: data.strings.Common_Cancel, action: { [weak sheet] in sheet?.dismissAnimated() })])])
             controller.present(sheet, in: .window(.root))
         case .delete:

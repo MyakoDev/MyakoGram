@@ -36,23 +36,34 @@ final class LocalChatAssetPicker: NSObject, UIImagePickerControllerDelegate, UIN
 @available(iOS 14.0, *)
 extension LocalChatAssetPicker: PHPickerViewControllerDelegate {}
 
+func localChatCombinedDate(day: Date, time: Date, minimum: Date?, calendar: Calendar = .current) -> Date {
+    var parts = calendar.dateComponents([.year, .month, .day], from: day)
+    let clock = calendar.dateComponents([.hour, .minute], from: time)
+    parts.hour = clock.hour; parts.minute = clock.minute; parts.second = 0
+    let combined = calendar.date(from: parts) ?? day
+    return min(Date(timeIntervalSince1970: TimeInterval(Int32.max)), max(minimum ?? Date(timeIntervalSince1970: 0), combined))
+}
+
 final class LocalChatDatePicker: UIViewController {
     var close: (() -> Void)?
     private let picker = UIDatePicker()
+    private let timePicker = UIDatePicker()
     private let done: (Date) -> Void
     private let minimum: Date?
-    init(date: Date, minimum: Date? = nil, done: @escaping (Date) -> Void) { self.done = done; self.minimum = minimum; super.init(nibName: nil, bundle: nil); picker.date = date }
+    init(date: Date, minimum: Date? = nil, done: @escaping (Date) -> Void) { self.done = done; self.minimum = minimum; super.init(nibName: nil, bundle: nil); picker.date = date; timePicker.date = date }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func viewDidLoad() {
         super.viewDidLoad(); view.backgroundColor = .systemBackground
-        picker.datePickerMode = .dateAndTime
+        picker.datePickerMode = .date
+        timePicker.datePickerMode = .time
         picker.minimumDate = minimum ?? Date(timeIntervalSince1970: 0); picker.maximumDate = Date(timeIntervalSince1970: TimeInterval(Int32.max))
-        if #available(iOS 13.4, *) { picker.preferredDatePickerStyle = .wheels }
-        picker.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(picker)
-        NSLayoutConstraint.activate([picker.centerXAnchor.constraint(equalTo: view.centerXAnchor), picker.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
+        if #available(iOS 13.4, *) { picker.preferredDatePickerStyle = .wheels; timePicker.preferredDatePickerStyle = .wheels }
+        let stack = UIStackView(arrangedSubviews: [picker, timePicker]); stack.axis = .vertical; stack.spacing = 4
+        stack.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(stack)
+        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: view.centerXAnchor), stack.centerYAnchor.constraint(equalTo: view.centerYAnchor), stack.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -24), picker.heightAnchor.constraint(equalToConstant: 170), timePicker.heightAnchor.constraint(equalToConstant: 150)])
         navigationItem.rightBarButtonItem = UIBarButtonItem(barButtonSystemItem: .done, target: self, action: #selector(save))
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
     }
-    @objc private func save() { done(picker.date); close?() }
+    @objc private func save() { done(localChatCombinedDate(day: picker.date, time: timePicker.date, minimum: minimum)); close?() }
     @objc private func cancel() { close?() }
 }

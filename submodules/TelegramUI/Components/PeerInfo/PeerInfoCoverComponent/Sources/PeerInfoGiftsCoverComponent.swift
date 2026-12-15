@@ -17,7 +17,9 @@ import HierarchyTrackingLayer
 public final class PeerInfoGiftsCoverComponent: Component {
     public let context: AccountContext
     public let peerId: EnginePeer.Id
-    public let giftsContext: ProfileGiftsContext
+    public let giftsContext: ProfileGiftsContext?
+    public let localGifts: [ProfileGiftsContext.State.StarGift]?
+    public let excludedGiftId: Int64?
     public let hasBackground: Bool
     public let avatarCenter: CGPoint
     public let avatarSize: CGSize
@@ -33,7 +35,9 @@ public final class PeerInfoGiftsCoverComponent: Component {
     public init(
         context: AccountContext,
         peerId: EnginePeer.Id,
-        giftsContext: ProfileGiftsContext,
+        giftsContext: ProfileGiftsContext?,
+        localGifts: [ProfileGiftsContext.State.StarGift]? = nil,
+        excludedGiftId: Int64? = nil,
         hasBackground: Bool,
         avatarCenter: CGPoint,
         avatarSize: CGSize,
@@ -49,6 +53,8 @@ public final class PeerInfoGiftsCoverComponent: Component {
         self.context = context
         self.peerId = peerId
         self.giftsContext = giftsContext
+        self.localGifts = localGifts
+        self.excludedGiftId = excludedGiftId
         self.hasBackground = hasBackground
         self.avatarCenter = avatarCenter
         self.avatarSize = avatarSize
@@ -66,6 +72,7 @@ public final class PeerInfoGiftsCoverComponent: Component {
         if lhs.context !== rhs.context {
             return false
         }
+        if lhs.localGifts != rhs.localGifts || lhs.excludedGiftId != rhs.excludedGiftId || lhs.giftsContext !== rhs.giftsContext { return false }
         if lhs.peerId != rhs.peerId {
             return false
         }
@@ -220,6 +227,13 @@ public final class PeerInfoGiftsCoverComponent: Component {
             self.component = component
             self.state = state
             
+            if let localGifts = component.localGifts {
+                self.giftsDisposable?.dispose(); self.giftsDisposable = nil
+                self.gifts = localGifts.filter { gift in
+                    guard gift.pinnedToTop, case let .unique(unique) = gift.gift else { return false }
+                    return unique.id != component.excludedGiftId
+                }
+            }
             let previousCurrentSize = self.currentSize
             self.currentSize = availableSize
                     
@@ -263,10 +277,10 @@ public final class PeerInfoGiftsCoverComponent: Component {
             }
             self.appliedGiftIds = giftIds
             
-            if self.giftsDisposable == nil {
+            if self.giftsDisposable == nil, component.localGifts == nil, let giftsContext = component.giftsContext {
                 self.giftsDisposable = combineLatest(
                     queue: Queue.mainQueue(),
-                    component.giftsContext.state,
+                    giftsContext.state,
                     component.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: component.peerId))
                     |> map { peer -> Int64? in
                         if case let .user(user) = peer, case let .starGift(id, _, _, _, _, _, _, _, _) = user.emojiStatus?.content {

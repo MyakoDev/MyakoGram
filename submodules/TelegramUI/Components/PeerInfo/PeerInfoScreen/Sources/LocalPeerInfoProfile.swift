@@ -12,7 +12,7 @@ import TelegramStringFormatting
 
 func localProfilePanes(_ chat: LocalDemoChat) -> [PeerInfoPaneKey] {
     var panes: [PeerInfoPaneKey] = []
-    if chat.publicationImportReport != nil || !(chat.publications ?? []).isEmpty { panes.append(.stories) }
+    if !(chat.publications ?? []).isEmpty { panes.append(.stories) }
     if !(chat.gifts ?? []).isEmpty { panes.append(.gifts) }
     panes += [.media, .savedMessages]
     let mainTab = chat.mainProfileTab.flatMap { TelegramProfileTab(rawValue: $0) }
@@ -27,7 +27,7 @@ func localProfilePanes(_ chat: LocalDemoChat) -> [PeerInfoPaneKey] {
 
 // Supplies the native Telegram profile with device-only data and device-only actions.
 public final class LocalPeerInfoProfile {
-    public enum Action { case edit, delete, contact, block, peerBlock, addGift, mute, search, call, openMessage(Int32), gift(UUID) }
+    public enum Action { case edit, delete, contact, block, peerBlock, addGift, mute, search, call, toggleEditing, openMessage(Int32), gift(UUID) }
     let store: LocalDemoStore
     let id: UUID
     let action: (ViewController, Action) -> Void
@@ -69,7 +69,7 @@ public final class LocalPeerInfoProfile {
                 peer: peer,
                 chatPeer: peer,
                 savedMessagesPeer: nil,
-                cachedData: CachedUserData().withUpdatedAbout(chat.bio).withUpdatedIsBlocked(chat.blocked == true).withUpdatedBirthday(chat.birthdayData.flatMap { try? JSONDecoder().decode(TelegramBirthday.self, from: $0) }),
+                cachedData: CachedUserData().withUpdatedAbout(chat.bio).withUpdatedIsBlocked(chat.blocked == true).withUpdatedBirthday(chat.birthdayData.flatMap { try? JSONDecoder().decode(TelegramBirthday.self, from: $0) }).withUpdatedSavedMusic(chat.profileMusicData.flatMap { PostboxDecoder(buffer: MemoryBuffer(data: $0)).decodeRootObject() as? TelegramMediaFile }),
                 status: PeerInfoStatusData(text: text, isActivity: isActivity, key: nil),
                 peerNotificationSettings: TelegramPeerNotificationSettings.defaultSettings.withUpdatedMuteState(chat.muted == true ? .muted(until: Int32.max) : .unmuted),
                 threadNotificationSettings: nil,
@@ -121,7 +121,7 @@ extension PeerInfoScreenNode {
     func displayLocalProfileMenu(sourceView: UIView, gesture: ContextGesture?) {
         guard let controller = self.controller, let local = controller.localProfile else { return }
         let ru = self.presentationData.strings.baseLanguageCode.hasPrefix("ru")
-        let items: [ContextMenuItem] = [
+        let editingItems: [ContextMenuItem] = [
             .action(ContextMenuActionItem(text: ru ? "Редактировать профиль" : "Edit Profile", icon: { theme in
                 generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.contextMenu.primaryColor)
             }, action: { [weak controller] c, _ in
@@ -132,7 +132,7 @@ extension PeerInfoScreenNode {
             }, action: { [weak controller] c, _ in
                 c?.dismiss { if let controller { local.action(controller, .addGift) } }
             })),
-            .action(ContextMenuActionItem(text: ru ? "Блокировка со стороны собеседника" : "Blocked by Other Person", icon: { theme in
+            .action(ContextMenuActionItem(text: local.chat?.blockedByPeer == true ? (ru ? "Разблокировать меня" : "Unblock Me") : (ru ? "Блокировка со стороны собеседника" : "Blocked by Other Person"), icon: { theme in
                 generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Timer"), color: theme.contextMenu.primaryColor)
             }, action: { [weak controller] c, _ in
                 c?.dismiss { if let controller { local.action(controller, .peerBlock) } }
@@ -143,6 +143,10 @@ extension PeerInfoScreenNode {
                 c?.dismiss { if let controller { local.action(controller, .delete) } }
             }))
         ]
+        var items: [ContextMenuItem] = local.chat?.editingHidden == true ? [] : editingItems
+        items.insert(.action(ContextMenuActionItem(text: local.chat?.editingHidden == true ? (ru ? "Показать режим редактирования" : "Show Editing Mode") : (ru ? "Скрыть режим редактирования" : "Hide Editing Mode"), action: { [weak controller] c, _ in
+            c?.dismiss { if let controller { local.action(controller, .toggleEditing) } }
+        })), at: 0)
         let menu = makeContextController(presentationData: self.presentationData, source: .reference(PeerInfoContextReferenceContentSource(controller: controller, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
         controller.presentInGlobalOverlay(menu)
     }

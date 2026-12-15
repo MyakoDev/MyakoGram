@@ -16,6 +16,7 @@ final class LocalChatContents: ChatLocalContentsProtocol {
     let id: UUID
     let kind: ChatCustomContentsKind = .localChat
     var sendingOutgoing = true
+    var editingControlsHidden: Bool { chat?.editingHidden == true }
     var scheduleIncomingMessage: (() -> Void)?
     var openProfile: (() -> Void)?
     var reportError: (() -> Void)?
@@ -56,6 +57,7 @@ final class LocalChatContents: ChatLocalContentsProtocol {
     func observe(_ disposable: Disposable) { disposables.add(disposable) }
     func openLocalProfile() { openProfile?() }
     func sendIncomingSticker(_ file: TelegramMediaFile) {
+        guard !editingControlsHidden else { return }
         sendingOutgoing = false
         enqueueMessages(messages: [.message(text: "", attributes: [], inlineStickers: [:], mediaReference: .standalone(media: file), threadId: nil, replyToMessageId: nil, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])])
     }
@@ -196,6 +198,25 @@ final class LocalChatContents: ChatLocalContentsProtocol {
     func hashtagSearchUpdate(query: String) {}
 }
 
+// Cache public document metadata from the saved snapshot so NFT models can be
+// resolved as emoji without asking getCustomEmojiDocuments for a gift model id.
+func localChatCacheProfileMedia(context: AccountContext, chat: LocalDemoChat, completion: @escaping () -> Void = {}) -> Disposable {
+    var files: [MediaId: TelegramMediaFile] = [:]
+    for gift in chat.gifts ?? [] {
+        guard let value = try? JSONDecoder().decode(StarGift.self, from: gift.data), case let .unique(unique) = value else { continue }
+        for attribute in unique.attributes {
+            switch attribute {
+            case let .model(_, file, _, _), let .pattern(_, file, _): files[file.fileId] = file
+            default: break
+            }
+        }
+    }
+    if let data = chat.profileMusicData, let file = PostboxDecoder(buffer: MemoryBuffer(data: data)).decodeRootObject() as? TelegramMediaFile { files[file.fileId] = file }
+    return (context.account.postbox.transaction { transaction in
+        for file in files.values { transaction.storeMediaIfNotPresent(media: file) }
+    } |> deliverOnMainQueue).start(completed: completion)
+}
+
 func localChatStore(_ context: AccountContext) throws -> LocalDemoStore {
     let store = try LocalDemoStore.shared(directory: URL(fileURLWithPath: context.account.basePath).appendingPathComponent("myakogram-local-chats"))
     store.removedFile = { [weak context] token in
@@ -218,6 +239,7 @@ private func localChatWallpaper(store: LocalDemoStore, chat: LocalDemoChat?) -> 
 
 func localChatController(context: AccountContext, store: LocalDemoStore, id: UUID) -> ViewController {
     let contents = LocalChatContents(context: context, store: store, id: id)
+    if let chat = contents.chat { contents.observe(localChatCacheProfileMedia(context: context, chat: chat)) }
     if store.removedFile == nil {
         store.removedFile = { [weak context] token in
             guard let context else { return }
@@ -249,7 +271,12 @@ func localChatController(context: AccountContext, store: LocalDemoStore, id: UUI
         let pinned = chat.messages.filter { $0.pinned == true }.last.flatMap { record in contents.renderedMessages(chat).first { $0.id.id == record.localIndex } }
         controller.updateChatPresentationInterfaceState(animated: true, interactive: true, { state in
             let state = state.updatedPinnedMessage(pinned.map { ChatPinnedMessage(message: $0, index: 0, totalCount: chat.messages.filter { $0.pinned == true }.count, topMessageId: $0.id) })
-            return state.updatedChatWallpaper(effectiveWallpaper)
+            return state.updatedChatWallpaper(effectiveWallpaper).updatedPeerIsBlocked(chat.blocked == true)
+                .updatedPeer { _ in
+                    let peer = contents.localPeer
+                    var peers = SimpleDictionary<PeerId, Peer>(); peers[peer.id] = peer
+                    return RenderedPeer(peerId: peer.id, peers: peers, associatedMedia: [:])
+                }
         })
         controller.chatBackgroundNode.update(wallpaper: effectiveWallpaper, animated: true)
     }

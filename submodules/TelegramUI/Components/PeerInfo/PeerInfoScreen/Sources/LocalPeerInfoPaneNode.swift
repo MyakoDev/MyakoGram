@@ -112,7 +112,11 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
                 case let .generic(value): subject = .starGift(gift: value, price: "")
                 case let .unique(value): subject = .uniqueGift(gift: value, price: nil)
                 }
-                let sender: GiftItemComponent.Peer? = snapshot.nameHidden ? .anonymous : profile.giftSender(gift).map { .peer($0) }
+                let sender: GiftItemComponent.Peer?
+                switch snapshot.gift {
+                case .unique: sender = nil
+                case .generic: sender = snapshot.nameHidden ? .anonymous : (profile.giftSender(gift).map { .peer($0) } ?? .anonymous)
+                }
                 let card = cards[gift.id] ?? ComponentView<Empty>(); cards[gift.id] = card
                 let _ = card.update(transition: .immediate, component: AnyComponent(GiftItemComponent(context: context, style: .glass, theme: data.theme, strings: data.strings, peer: sender, subject: subject, mode: .profile, allowAnimations: false, action: { [weak self] in
                     guard let self, let parent = self.parentController else { return }; self.profile.action(parent, .gift(gift.id))

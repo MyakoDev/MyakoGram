@@ -113,6 +113,7 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
     case formatting
     case messageArchive
     case webSocketProxy
+    case snow
     
     func title(strings: PresentationStrings) -> String {
         switch self {
@@ -136,6 +137,8 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return whiteGramString(strings, ru: "Архив сообщений", en: "Message Archive")
         case .webSocketProxy:
             return whiteGramString(strings, ru: "Встроенный прокси", en: "Built-in Proxy")
+        case .snow:
+            return whiteGramString(strings, ru: "Падающие снежинки", en: "Falling Snowflakes")
         }
     }
     
@@ -161,6 +164,8 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return PresentationResourcesSettings.chatFolders
         case .webSocketProxy:
             return PresentationResourcesSettings.settings
+        case .snow:
+            return PresentationResourcesSettings.appearance
         }
     }
 }
@@ -262,6 +267,8 @@ public func whiteGramSettingsController(context: AccountContext) -> ViewControll
                 pushController?(myakoGramMessageArchiveController(context: context))
             case .webSocketProxy:
                 pushController?(myakoGramWebSocketProxyController(context: context))
+            case .snow:
+                pushController?(myakoGramSnowSettingsController(context: context))
             }
         }
     )
@@ -1473,14 +1480,17 @@ private final class WhiteGramStickerSizeSliderItem: ListViewItem, ItemListItem {
     let sectionId: ItemListSectionId
     let updatedSize: (Int32) -> Void
     let updatedShowTime: (Bool) -> Void
+    let valueSuffix: String
+    let toggleTitle: String?
 
-    init(presentationData: ItemListPresentationData, value: Int32, showTime: Bool, sectionId: ItemListSectionId, updatedSize: @escaping (Int32) -> Void, updatedShowTime: @escaping (Bool) -> Void) {
+    init(presentationData: ItemListPresentationData, value: Int32, showTime: Bool, sectionId: ItemListSectionId, updatedSize: @escaping (Int32) -> Void, updatedShowTime: @escaping (Bool) -> Void, valueSuffix: String = "%", toggleTitle: String? = nil) {
         self.presentationData = presentationData
         self.value = value
         self.showTime = showTime
         self.sectionId = sectionId
         self.updatedSize = updatedSize
         self.updatedShowTime = updatedShowTime
+        self.valueSuffix = valueSuffix; self.toggleTitle = toggleTitle
     }
 
     var selectable: Bool {
@@ -1536,6 +1546,7 @@ private final class WhiteGramStickerSizeSliderItemNode: ListViewItemNode {
     private var updatedShowTime: ((Bool) -> Void)?
     private var currentValue: Int32 = 100
     private var currentShowTime = true
+    private var valueSuffix = "%"
 
     override init(layerBacked: Bool = false, rotated: Bool = false, seeThrough: Bool = false) {
         super.init(layerBacked: layerBacked, rotated: rotated, seeThrough: seeThrough)
@@ -1575,7 +1586,7 @@ private final class WhiteGramStickerSizeSliderItemNode: ListViewItemNode {
         let roundedValue = Int32((self.slider.value / 5.0).rounded() * 5.0)
         if roundedValue != self.currentValue {
             self.currentValue = roundedValue
-            self.valueLabel.text = "\(roundedValue)%"
+            self.valueLabel.text = "\(roundedValue)" + self.valueSuffix
             self.updatedSize?(roundedValue)
         }
     }
@@ -1607,13 +1618,15 @@ private final class WhiteGramStickerSizeSliderItemNode: ListViewItemNode {
                 self.slider.minimumTrackTintColor = theme.list.itemAccentColor
                 self.slider.maximumTrackTintColor = theme.list.itemSecondaryTextColor.withAlphaComponent(0.24)
                 self.separatorView.backgroundColor = theme.list.itemBlocksSeparatorColor
-                self.showTimeLabel.text = whiteGramString(item.presentationData, ru: "Показывать время", en: "Show Time")
+                self.showTimeLabel.text = item.toggleTitle ?? whiteGramString(item.presentationData, ru: "Показывать время", en: "Show Time")
                 self.showTimeLabel.textColor = theme.list.itemPrimaryTextColor
                 self.updatedSize = item.updatedSize
                 self.updatedShowTime = item.updatedShowTime
                 self.currentValue = min(100, max(0, item.value))
                 self.currentShowTime = item.showTime
-                self.valueLabel.text = "\(self.currentValue)%"
+                self.valueSuffix = item.valueSuffix
+                self.minLabel.text = "0" + item.valueSuffix; self.maxLabel.text = "100" + item.valueSuffix
+                self.valueLabel.text = "\(self.currentValue)" + item.valueSuffix
                 self.slider.setValue(Float(self.currentValue), animated: false)
                 self.showTimeSwitch.setOn(item.showTime, animated: false)
 
@@ -2130,5 +2143,36 @@ private func whiteGramChatFoldersSettingsController(context: AccountContext) -> 
         return (controllerState, (listState, arguments))
     }
 
+    return ItemListController(context: context, state: signal)
+}
+
+
+private enum MyakoGramSnowEntry: ItemListNodeEntry {
+    case controls(MyakoGramSnowSettings)
+    case info
+    var stableId: Int32 { if case .controls = self { return 0 }; return 1 }
+    var section: ItemListSectionId { 0 }
+    static func < (lhs: Self, rhs: Self) -> Bool { lhs.stableId < rhs.stableId }
+    func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
+        let update = arguments as! ((inout MyakoGramSnowSettings) -> Void) -> Void
+        switch self {
+        case let .controls(settings):
+            return WhiteGramStickerSizeSliderItem(presentationData: presentationData, value: Int32(settings.effectiveCount), showTime: settings.enabled, sectionId: section, updatedSize: { count in update { $0.count = Int(count) } }, updatedShowTime: { enabled in update { $0.enabled = enabled } }, valueSuffix: "", toggleTitle: whiteGramString(presentationData, ru: "Падающие снежинки", en: "Falling Snowflakes"))
+        case .info:
+            return ItemListTextItem(presentationData: presentationData, text: .plain(whiteGramString(presentationData, ru: "Количество снежинок: от 0 до 100. Анимация выключена по умолчанию, останавливается в фоне и учитывает уменьшение движения. В режиме энергосбережения количество ограничено 25.", en: "Snowflake count: 0 to 100. Disabled by default, paused in the background and respects Reduce Motion. Low Power Mode limits the count to 25.")), sectionId: section)
+        }
+    }
+}
+
+private func myakoGramSnowSettingsController(context: AccountContext) -> ViewController {
+    let state = Atomic(value: MyakoGramSnowSettings.current)
+    let promise = ValuePromise(MyakoGramSnowSettings.current, ignoreRepeated: true)
+    let update: ((inout MyakoGramSnowSettings) -> Void) -> Void = { change in
+        let next = state.modify { value in var next = value; change(&next); next.save(); return next }
+        promise.set(next)
+    }
+    let signal = combineLatest(context.sharedContext.presentationData, promise.get()) |> deliverOnMainQueue |> map { data, settings in
+        return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(whiteGramString(data.strings, ru: "Падающие снежинки", en: "Falling Snowflakes")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: [MyakoGramSnowEntry.controls(settings), .info], style: .blocks), update))
+    }
     return ItemListController(context: context, state: signal)
 }
