@@ -21,6 +21,18 @@ private func localPeerInfoPaneBackgroundFrame(size: CGSize, topInset: CGFloat) -
     return CGRect(x: 0.0, y: top, width: size.width, height: max(0.0, size.height - top))
 }
 
+private func localProfileGiftRibbon(_ gift: StarGift) -> GiftItemComponent.Ribbon? {
+    guard case let .unique(value) = gift else { return nil }
+    var color: GiftItemComponent.Ribbon.Color = .blue
+    for attribute in value.attributes {
+        if case let .backdrop(_, _, innerColor, outerColor, _, _, _) = attribute {
+            color = .custom(outerColor, innerColor)
+            break
+        }
+    }
+    return GiftItemComponent.Ribbon(text: "#\(value.number)", font: .monospaced, color: color)
+}
+
 // Uses the native profile's tabs and scrolling contract, with device-only data.
 final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollViewDelegate {
     private let context: AccountContext
@@ -118,7 +130,7 @@ final class LocalPeerInfoPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollView
                 case .generic: sender = snapshot.nameHidden ? .anonymous : (profile.giftSender(gift).map { .peer($0) } ?? .anonymous)
                 }
                 let card = cards[gift.id] ?? ComponentView<Empty>(); cards[gift.id] = card
-                let _ = card.update(transition: .immediate, component: AnyComponent(GiftItemComponent(context: context, style: .glass, theme: data.theme, strings: data.strings, peer: sender, subject: subject, mode: .profile, allowAnimations: false, action: { [weak self] in
+                let _ = card.update(transition: .immediate, component: AnyComponent(GiftItemComponent(context: context, style: .glass, theme: data.theme, strings: data.strings, peer: sender, subject: subject, ribbon: localProfileGiftRibbon(snapshot.gift), mode: .profile, allowAnimations: false, action: { [weak self] in
                     guard let self, let parent = self.parentController else { return }; self.profile.action(parent, .gift(gift.id))
                 })), environment: {}, containerSize: frame.size)
                 if let view = card.view { if view.superview == nil { scroll.addSubview(view) }; view.frame = frame }

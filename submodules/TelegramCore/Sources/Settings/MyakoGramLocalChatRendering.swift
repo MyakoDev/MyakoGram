@@ -47,7 +47,7 @@ public extension LocalDemoStore {
             let reactionFile = record.reactionFileData.flatMap { PostboxDecoder(buffer: MemoryBuffer(data: $0)).decodeRootObject() as? TelegramMediaFile }
             if reactionFile != nil || !record.reaction.isEmpty {
                 let reaction: MessageReaction.Reaction = reactionFile.map { .custom($0.fileId.id) } ?? .builtin(record.reaction)
-                attributes.append(ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [MessageReaction(value: reaction, count: 1, chosenOrder: 0)], recentPeers: [], topPeers: []))
+                attributes.append(localChatReactionAttribute(value: reaction, outgoing: record.outgoing, peerId: peer.id, ownPeerId: selfPeer.id))
             }
             if let replyId = record.replyTo, let replyIndex = recordIndices[replyId], chat.messages[replyIndex].scheduledAt == nil {
                 let reply = chat.messages[replyIndex]
@@ -84,4 +84,10 @@ public extension LocalDemoStore {
 
 public func localDemoPeerId(_ uuid: UUID) -> PeerId {
     return PeerId(namespace: Namespaces.Peer.Empty, id: ._internalFromInt64Value(LocalDemoStore.peerValue(uuid)))
+}
+
+private func localChatReactionAttribute(value: MessageReaction.Reaction, outgoing: Bool, peerId: PeerId, ownPeerId: PeerId) -> ReactionsMessageAttribute {
+    let isMy = !outgoing
+    let recent = ReactionsMessageAttribute.RecentPeer(value: value, isLarge: false, isUnseen: false, isMy: isMy, peerId: outgoing ? peerId : ownPeerId, timestamp: nil)
+    return ReactionsMessageAttribute(canViewList: false, isTags: false, reactions: [MessageReaction(value: value, count: 1, chosenOrder: isMy ? 0 : nil)], recentPeers: [recent], topPeers: [])
 }

@@ -78,6 +78,69 @@ assert(selectedReaction(emoji) == "❤️‍🔥")
 '''
         self.run_swift(fixture)
 
+    def test_local_reaction_actor_matches_opposite_message_author(self):
+        render = (ROOT / "submodules/TelegramCore/Sources/Settings/MyakoGramLocalChatRendering.swift").read_text(encoding="utf-8")
+        model = (ROOT / "submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift").read_text(encoding="utf-8")
+        recent = model[model.index("public struct RecentPeer:"):]
+        # Actual production constructors and helper, with unrelated Postbox
+        # serialization omitted. No account or network is instantiated.
+        fixture = r'''
+public typealias PeerId = Int64
+public struct MessageReaction {
+    public enum Reaction: Equatable { case builtin(String), custom(Int64) }
+    var value: Reaction; var count: Int32; var chosenOrder: Int?
+''' + swift_fragment(model, "public init(value: Reaction, count:") + r'''
+}
+public final class ReactionsMessageAttribute {
+    public struct RecentPeer {
+        var value: MessageReaction.Reaction; var isLarge: Bool; var isUnseen: Bool
+        var isMy: Bool; var peerId: PeerId; var timestamp: Int32?
+''' + swift_fragment(recent, "public init(value: MessageReaction.Reaction,") + r'''
+    }
+    public struct TopPeer {}
+    let canViewList: Bool; let isTags: Bool; let reactions: [MessageReaction]
+    let recentPeers: [RecentPeer]; let topPeers: [TopPeer]
+''' + swift_fragment(model, "public init(canViewList:") + "\n}\n"
+        fixture += swift_fragment(render, "private func localChatReactionAttribute(") + r'''
+for outgoing in [false, true] {
+    for reaction in [MessageReaction.Reaction.builtin("❤️"), .custom(123)] {
+        let value = localChatReactionAttribute(value: reaction, outgoing: outgoing, peerId: 100, ownPeerId: 200)
+        assert(value.reactions[0].value == reaction && value.reactions[0].count == 1)
+        assert(value.reactions[0].chosenOrder == (outgoing ? nil : 0))
+        assert(value.recentPeers[0].isMy == !outgoing)
+        assert(value.recentPeers[0].peerId == (outgoing ? 100 : 200))
+        assert(!value.canViewList && value.topPeers.isEmpty)
+    }
+}
+'''
+        self.run_swift(fixture)
+
+    def test_local_unique_gift_ribbon_uses_serial_and_backdrop(self):
+        pane = (ROOT / "submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/LocalPeerInfoPaneNode.swift").read_text(encoding="utf-8")
+        fixture = r'''
+enum StarGift {
+    case generic, unique(UniqueGift)
+    struct UniqueGift {
+        enum Attribute { case backdrop(String, Int64, Int32, Int32, Int32, Int32, Int32) }
+        var number: Int32; var attributes: [Attribute]
+    }
+}
+enum GiftItemComponent {
+    struct Ribbon {
+        enum Color: Equatable { case blue, custom(Int32, Int32) }
+        enum Font: Equatable { case monospaced }
+        var text: String; var font: Font; var color: Color
+    }
+}
+''' + swift_fragment(pane, "private func localProfileGiftRibbon(") + r'''
+assert(localProfileGiftRibbon(.generic) == nil)
+let plain = localProfileGiftRibbon(.unique(.init(number: 98234, attributes: [])))!
+assert(plain.text == "#98234" && plain.font == .monospaced && plain.color == .blue)
+let colored = localProfileGiftRibbon(.unique(.init(number: 1, attributes: [.backdrop("Backdrop", 7, 11, 22, 33, 44, 50)])))!
+assert(colored.text == "#1" && colored.color == .custom(22, 11))
+'''
+        self.run_swift(fixture)
+
     def test_business_initializer_covers_custom_contents_enum(self):
         # Compile the real enum and constructor switch before the expensive build.
         # Link is unused by this switch; the fixture avoids importing TelegramCore.
