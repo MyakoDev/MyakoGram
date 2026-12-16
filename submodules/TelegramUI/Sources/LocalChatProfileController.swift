@@ -215,6 +215,8 @@ func localChatProfileController(context: AccountContext, contents: LocalChatCont
     let localProfile = LocalPeerInfoProfile(store: contents.store, id: contents.id, action: { controller, action in
         guard let chat = contents.chat else { return }
         switch action {
+        case .importHistory:
+            localChatImportHistory(context: context, contents: contents, controller: controller)
         case .edit:
             let openEditor: (LocalDemoChat) -> Void = { [weak controller] approvedChat in
                 guard let controller else { return }

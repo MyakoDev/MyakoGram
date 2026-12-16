@@ -23,6 +23,39 @@ def swift_fragment(source, marker, opening="{", closing="}"):
 
 @unittest.skipUnless(SWIFT, "Swift toolchain unavailable")
 class LocalDemoStoreTests(unittest.TestCase):
+    def test_push_chat_target_rejects_malformed_and_overflowing_identifiers(self):
+        target = (ROOT / "submodules/TelegramUIPreferences/Sources/MyakoGramPushChatTarget.swift").read_text(encoding="utf-8")
+        self.run_swift(target + r'''
+let good = MyakoGramPushChatTarget(url: URL(string: "myakogram://open?account=9007199254740993&user=42&message=12")!, scheme: "myakogram")!
+assert(good.account == 9007199254740993 && good.user == 42 && good.message == 12)
+for value in ["account=1&user=0", "account=1&user=-1", "account=1&user=01", "account=1&user=2&user=3", "account=1&user=2&message=2147483648", "account=1&user=72057594037927936", "account=9223372036854775808&user=2", "account=1&user=2&url=https://evil.invalid"] {
+    assert(MyakoGramPushChatTarget(url: URL(string: "myakogram://open?" + value)!, scheme: "myakogram") == nil)
+}
+for value in ["tg://open?account=1&user=2", "myakogram://open/path?account=1&user=2", "myakogram://name@open?account=1&user=2", "myakogram://open:443?account=1&user=2", "myakogram://open?account=1&user=2#fragment"] {
+    assert(MyakoGramPushChatTarget(url: URL(string: value)!, scheme: "myakogram") == nil)
+}
+''')
+
+    def test_import_metadata_does_not_replace_local_identity_and_capacity_failure_is_atomic(self):
+        self.run_swift(r'''
+let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: directory) }
+let store = try LocalDemoStore(directory: directory)
+var chat = LocalDemoChat(); let id = chat.id
+var imported = LocalDemoMessage(); imported.importedPeer = 42; imported.importedMessage = 100
+imported.text = "snapshot"; imported.read = true
+chat.messages = [imported]
+try store.update { $0 = [chat] }
+let restored = try LocalDemoStore(directory: directory).chats[0]
+assert(restored.id == id && restored.messages[0].id == imported.id)
+assert(restored.messages[0].importedPeer == 42 && restored.messages[0].importedMessage == 100)
+let before = try Data(contentsOf: directory.appendingPathComponent("chats.json"))
+do { try store.update { $0[0].messages += (0..<5000).map { _ in LocalDemoMessage() } }; assertionFailure("capacity must fail") } catch {}
+assert(store.chats[0].messages.count == 1)
+let after = try Data(contentsOf: directory.appendingPathComponent("chats.json"))
+assert(after == before)
+''')
+
     def run_swift(self, fixture):
         with tempfile.TemporaryDirectory() as temp:
             script = Path(temp) / "main.swift"
@@ -934,6 +967,15 @@ assert(!fm.fileExists(atPath: abandonedURL.path))
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("xcrun"), "iPhoneOS SDK requires macOS")
 class LocalDemoEditorTypes(unittest.TestCase):
+    def test_history_import_form_iphoneos_sdk(self):
+        source = (ROOT / "submodules/TelegramUI/Sources/LocalChatHistoryImport.swift").read_text(encoding="utf-8")
+        sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "HistoryForm.swift"
+            path.write_text("import UIKit\n" + swift_fragment(source, "private final class LocalHistoryImportForm"), encoding="utf-8")
+            result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk, str(path)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_root_snow_hook_uses_navigation_controller_ui_api(self):
         root = (ROOT / "submodules/TelegramUI/Sources/TelegramRootController.swift").read_text(encoding="utf-8")
         navigation = (ROOT / "submodules/Display/Source/Navigation/NavigationController.swift").read_text(encoding="utf-8")

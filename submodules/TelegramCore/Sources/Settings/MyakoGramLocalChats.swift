@@ -24,6 +24,10 @@ public struct LocalDemoMessage: Codable, Equatable {
     public var attachments: [String]?
     public var pinned: Bool?
     public var scheduledAt: Date?
+    // Display snapshots have fresh UUIDs. These are dedupe metadata only, never
+    // identifiers used for local-peer routing or Telegram send operations.
+    public var importedPeer: Int64?
+    public var importedMessage: Int32?
 }
 public struct LocalDemoGift: Codable, Equatable {
     public var id = UUID()

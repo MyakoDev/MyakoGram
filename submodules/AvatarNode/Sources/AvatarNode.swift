@@ -674,6 +674,13 @@ public final class AvatarNode: ASDisplayNode {
                 } else {
                     self.imageReady.set(.single(true))
                     self.displaySuspended = false
+                    if peer?.id.namespace == Namespaces.Peer.Empty {
+                        // Local profile photos can disappear/reappear without
+                        // a remote avatar update. Cancel the previous image
+                        // signal so it cannot cover the native letter avatar.
+                        self.imageNode.setSignal(.single(nil))
+                        self.unroundedImage = nil
+                    }
                     if self.isNodeLoaded {
                         self.imageNode.contents = nil
                     }
@@ -883,6 +890,10 @@ public final class AvatarNode: ASDisplayNode {
                 } else {
                     self.imageReady.set(.single(true))
                     self.displaySuspended = false
+                    if peer?.id.namespace == Namespaces.Peer.Empty {
+                        self.imageNode.setSignal(.single(nil))
+                        self.unroundedImage = nil
+                    }
                     if self.isNodeLoaded {
                         self.imageNode.contents = nil
                     }

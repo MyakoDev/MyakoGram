@@ -27,7 +27,7 @@ func localProfilePanes(_ chat: LocalDemoChat) -> [PeerInfoPaneKey] {
 
 // Supplies the native Telegram profile with device-only data and device-only actions.
 public final class LocalPeerInfoProfile {
-    public enum Action { case edit, delete, contact, block, peerBlock, addGift, mute, search, call, toggleEditing, openMessage(Int32), gift(UUID) }
+    public enum Action { case edit, delete, contact, block, peerBlock, addGift, importHistory, mute, search, call, toggleEditing, openMessage(Int32), gift(UUID) }
     let store: LocalDemoStore
     let id: UUID
     private var snapshotSource: [LocalDemoGift]?
@@ -133,6 +133,9 @@ extension PeerInfoScreenNode {
         guard let controller = self.controller, let local = controller.localProfile else { return }
         let ru = self.presentationData.strings.baseLanguageCode.hasPrefix("ru")
         let editingItems: [ContextMenuItem] = [
+            .action(ContextMenuActionItem(text: ru ? "Импортировать переписку" : "Import Conversation", icon: { _ in nil }, action: { [weak controller] c, _ in
+                c?.dismiss { if let controller { local.action(controller, .importHistory) } }
+            })),
             .action(ContextMenuActionItem(text: ru ? "Редактировать профиль" : "Edit Profile", icon: { theme in
                 generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Edit"), color: theme.contextMenu.primaryColor)
             }, action: { [weak controller] c, _ in

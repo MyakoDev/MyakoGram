@@ -47,6 +47,32 @@ extension ChatControllerImpl {
     }
     
     func presentAttachmentMenu(subject: AttachMenuSubject) {
+        guard let local = self.localChatContents, !local.editingControlsHidden, case .default = subject else {
+            self.localChatContents?.pendingMediaOutgoing = nil
+            self.presentAttachmentMenuResolved(subject: subject)
+            return
+        }
+        let data = self.context.sharedContext.currentPresentationData.with { $0 }
+        let ru = data.strings.baseLanguageCode.hasPrefix("ru")
+        let sheet = ActionSheetController(presentationData: data)
+        let choose: (Bool) -> Void = { [weak self, weak sheet] outgoing in
+            sheet?.dismissAnimated()
+            guard let self else { return }
+            local.pendingMediaOutgoing = outgoing
+            self.presentAttachmentMenuResolved(subject: subject)
+        }
+        sheet.setItemGroups([
+            ActionSheetItemGroup(items: [
+                ActionSheetTextItem(title: ru ? "Кто отправляет фото или видео?" : "Who is sending the photo or video?"),
+                ActionSheetButtonItem(title: ru ? "От моего имени" : "From Me", action: { choose(true) }),
+                ActionSheetButtonItem(title: ru ? "От имени собеседника" : "From the Other Person", action: { choose(false) })
+            ]),
+            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: data.strings.Common_Cancel, action: { [weak sheet] in sheet?.dismissAnimated() })])
+        ])
+        self.present(sheet, in: .window(.root))
+    }
+
+    private func presentAttachmentMenuResolved(subject: AttachMenuSubject) {
         guard self.audioRecorderValue == nil && self.videoRecorderValue == nil else {
             return
         }

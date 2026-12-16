@@ -16,6 +16,8 @@ final class LocalChatContents: ChatLocalContentsProtocol {
     let id: UUID
     let kind: ChatCustomContentsKind = .localChat
     var sendingOutgoing = true
+    var pendingMediaOutgoing: Bool?
+    var historyImporter: LocalChatHistoryImport?
     var editingControlsHidden: Bool { chat?.editingHidden == true }
     var scheduleIncomingMessage: (() -> Void)?
     var openProfile: (() -> Void)?
@@ -90,7 +92,12 @@ final class LocalChatContents: ChatLocalContentsProtocol {
         }
     }
     func enqueueMessages(messages: [EnqueueMessage]) {
-        let outgoing = sendingOutgoing
+        let hasVisualMedia = messages.contains { message in
+            guard case let .message(_, _, _, reference, _, _, _, _, _, _) = message else { return false }
+            return reference?.media is TelegramMediaImage || (reference?.media as? TelegramMediaFile)?.isVideo == true
+        }
+        let outgoing = hasVisualMedia ? (pendingMediaOutgoing ?? sendingOutgoing) : sendingOutgoing
+        if hasVisualMedia { pendingMediaOutgoing = nil }
         sendingOutgoing = true
         guard chat?.blocked != true else { return }
         for message in messages {

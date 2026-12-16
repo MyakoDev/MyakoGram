@@ -422,8 +422,21 @@ func openExternalUrlImpl(context: AccountContext, urlContext: OpenURLContext, ur
     
     let continueHandling: () -> Void = {
         if let scheme = parsedUrl.scheme, scheme == context.sharedContext.applicationBindings.appSpecificScheme, parsedUrl.host?.lowercased() == "open" {
-            // iOS has already foregrounded the app. This route deliberately
-            // ignores parameters and must not resolve a Telegram deep link.
+            // Match the Telegram account, not the server's/local record id.
+            // Malformed or unknown targets only foreground the application.
+            if let target = MyakoGramPushChatTarget(url: parsedUrl, scheme: scheme) {
+                let _ = (context.sharedContext.activeAccountContexts |> take(1) |> deliverOnMainQueue).start(next: { state in
+                    guard let entry = state.accounts.first(where: { $0.1.account.peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(target.account)) }) else { return }
+                    let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(target.user))
+                    let _ = (entry.1.account.postbox.transaction { transaction -> Bool in
+                        return transaction.getPeer(peerId) is TelegramUser
+                    } |> deliverOnMainQueue).start(next: { known in
+                        guard known else { return }
+                        context.sharedContext.applicationBindings.dismissNativeController()
+                        context.sharedContext.navigateToChat(accountId: entry.0, peerId: peerId, messageId: target.message.map { MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: $0) })
+                    })
+                })
+            }
             return
         }
         if let scheme = parsedUrl.scheme, (scheme == "tg" || scheme == context.sharedContext.applicationBindings.appSpecificScheme) {

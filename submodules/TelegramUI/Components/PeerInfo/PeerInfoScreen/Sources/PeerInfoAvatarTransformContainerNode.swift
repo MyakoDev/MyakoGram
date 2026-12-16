@@ -260,7 +260,12 @@ final class PeerInfoAvatarTransformContainerNode: ASDisplayNode {
             self.item = item
             
             var overrideImage: AvatarNodeImageOverride?
-            if peer.isDeleted {
+            if peer.id.namespace == Namespaces.Peer.Empty {
+                // Local block/unblock hides the photo without deleting it.
+                // Let AvatarNode draw initials and restore the same resource
+                // later instead of adding it to the remote-deletion blacklist.
+                self.removedPhotoResourceIds.removeAll()
+            } else if peer.isDeleted {
                 overrideImage = .deletedIcon
             } else if let previousItem = previousItem, item == nil {
                 if case let .image(_, representations, _, _, _, _) = previousItem, let rep = representations.last {
