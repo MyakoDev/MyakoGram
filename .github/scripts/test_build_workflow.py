@@ -147,7 +147,20 @@ class WorkflowTests(unittest.TestCase):
         toggle = self.workflow["on"]["workflow_dispatch"]["inputs"]["use_bazel_cache"]
         self.assertEqual(toggle["type"], "boolean")
         self.assertEqual(toggle["default"], "true")
-        self.assertEqual(self.workflow["jobs"]["build"]["runs-on"], "macos-15-intel")
+        image = self.workflow["on"]["workflow_dispatch"]["inputs"]["runner_image"]
+        self.assertEqual(image["type"], "choice")
+        self.assertEqual(image["default"], "macos-15-intel")
+        self.assertEqual(image["options"], ["macos-15-intel", "macos-26-intel"])
+        mapping = "${{ inputs.runner_image == 'macos-26-intel' && 'macos-26-intel' || 'macos-15-intel' }}"
+        self.assertEqual(self.workflow["jobs"]["build"]["runs-on"], mapping)
+        preflight = yaml.load((ROOT / ".github/workflows/local-chat-preflight.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+        self.assertEqual(set(preflight["on"]), {"workflow_dispatch"})
+        self.assertEqual(preflight["on"]["workflow_dispatch"]["inputs"]["runner_image"], {**image, "description": "Intel macOS image for the short Swift check"})
+        self.assertEqual(preflight["jobs"]["preflight"]["runs-on"], mapping)
+        for job in (self.workflow["jobs"]["build"], preflight["jobs"]["preflight"]):
+            select = next(s["run"] for s in job["steps"] if s["name"] == "Select Xcode")
+            self.assertIn('test "$(uname -m)" = "x86_64"', select)
+            self.assertIn("/Applications/Xcode_26.2.app/Contents/Developer", select)
         upload = next(s for s in self.steps if s.get("name") == "Upload MyakoGram IPA")
         self.assertEqual(upload["with"]["path"], "artifacts/MyakoGram.ipa")
         self.assertEqual(upload["with"]["retention-days"], "7")

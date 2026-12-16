@@ -2,13 +2,21 @@ name: Check local chat Swift
 
 on:
   workflow_dispatch:
+    inputs:
+      runner_image:
+        description: Intel macOS image for the short Swift check
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26-intel
 
 permissions:
   contents: read
 
 jobs:
   preflight:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner_image == 'macos-26-intel' && 'macos-26-intel' || 'macos-15-intel' }}
     timeout-minutes: 10
     steps:
       - name: Checkout source without submodules
@@ -20,6 +28,7 @@ jobs:
 
       - name: Select Xcode
         run: |
+          test "$(uname -m)" = "x86_64"
           sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
           xcodebuild -version
 
@@ -28,9 +37,9 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import subprocess
-          # Last successful IPA before this profile/consent update.
-          baseline = "df964ead98f1dc2ad9e75cbda54edd39dd8d1b28"
-          paths = subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=AM", baseline, "HEAD", "--", "submodules/AccountContext", "submodules/ChatListUI", "submodules/PeerInfoAvatarListNode", "submodules/TelegramUI", "submodules/TelegramCore", "submodules/AuthorizationUI", "submodules/SettingsUI", "submodules/Display"], text=True).splitlines()
+          # Last successful complete IPA (#42); within the shallow checkout.
+          baseline = "f56ad9bee82381367dd0986beadfbdf5a9a2c83c"
+          paths = subprocess.check_output(["git", "diff", "--name-only", "--diff-filter=AM", baseline, "HEAD", "--", "submodules/AccountContext", "submodules/ChatListUI", "submodules/PeerInfoAvatarListNode", "submodules/TelegramUI", "submodules/TelegramCore", "submodules/TelegramUIPreferences", "submodules/AuthorizationUI", "submodules/SettingsUI", "submodules/Display"], text=True).splitlines()
           files = [path for path in paths if path.endswith(".swift") and Path(path).is_file()]
           if not files:
               raise SystemExit("No local chat Swift sources found")

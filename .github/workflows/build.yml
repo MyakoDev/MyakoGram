@@ -7,6 +7,13 @@ on:
         description: Reuse the public Bazel cache (disable for a clean build)
         type: boolean
         default: true
+      runner_image:
+        description: Intel macOS image (26 is a fallback when 15 cannot acquire a runner)
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26-intel
 
 permissions:
   contents: read
@@ -14,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner_image == 'macos-26-intel' && 'macos-26-intel' || 'macos-15-intel' }}
     timeout-minutes: 360
 
     steps:
@@ -48,6 +55,7 @@ jobs:
 
       - name: Select Xcode
         run: |
+          test "$(uname -m)" = "x86_64"
           sudo xcode-select -s /Applications/Xcode_26.2.app/Contents/Developer
           xcodebuild -version
 
