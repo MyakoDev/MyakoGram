@@ -7,6 +7,7 @@ final class MyakoGramSnowView: UIView {
     private var emitter: CAEmitterLayer?
     private var observers: [NSObjectProtocol] = []
     private var configuration = MyakoGramSnowSettings()
+    private var emitterBounds = CGRect.zero
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false; accessibilityElementsHidden = true; clipsToBounds = true
@@ -23,12 +24,13 @@ final class MyakoGramSnowView: UIView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
-        emitter?.frame = bounds
-        emitter?.emitterPosition = CGPoint(x: bounds.midX, y: -16)
-        emitter?.emitterSize = CGSize(width: bounds.width + 80, height: 1)
+        if emitter != nil && emitterBounds.size != bounds.size {
+            rebuild(active: UIApplication.shared.applicationState == .active)
+        }
     }
     private func rebuild(active: Bool) {
         emitter?.removeFromSuperlayer(); emitter = nil
+        emitterBounds = bounds
         guard configuration.enabled, configuration.effectiveCount > 0, active, !UIAccessibility.isReduceMotionEnabled else { return }
         let image = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { output in
             let context = output.cgContext
@@ -42,14 +44,18 @@ final class MyakoGramSnowView: UIView {
         }
         let quantity = ProcessInfo.processInfo.isLowPowerModeEnabled ? min(25, configuration.effectiveCount) : configuration.effectiveCount
         let layer = CAEmitterLayer(); layer.frame = bounds; layer.emitterShape = .line; layer.renderMode = .unordered
-        layer.emitterPosition = CGPoint(x: bounds.midX, y: -16); layer.emitterSize = CGSize(width: bounds.width + 80, height: 1)
+        layer.emitterPosition = CGPoint(x: configuration.fullWidth ? bounds.midX : bounds.width * 0.82, y: -16)
+        layer.emitterSize = CGSize(width: configuration.fullWidth ? bounds.width : bounds.width * 0.36, height: 1)
+        layer.emitterMode = .volume
         layer.emitterCells = (0..<2).map { depth in
-            let cell = CAEmitterCell(); cell.contents = image.cgImage; cell.birthRate = Float(quantity) / 32
-            cell.lifetime = 16; cell.lifetimeRange = 2; cell.velocity = CGFloat(depth == 0 ? 34 : 58)
-            cell.velocityRange = 12; cell.emissionLongitude = .pi / 2; cell.emissionRange = .pi / 8
-            cell.scale = depth == 0 ? 0.22 : 0.4; cell.scaleRange = 0.12
-            cell.spinRange = 1.2; cell.alphaSpeed = -0.035
-            cell.color = (depth == 0 ? UIColor(white: 0.7, alpha: 0.5) : UIColor(red: 0.72, green: 0.6, blue: 0.95, alpha: 0.8)).cgColor
+            let cell = CAEmitterCell(); cell.contents = image.cgImage
+            cell.velocity = CGFloat(depth == 0 ? 42 : 64)
+            cell.lifetime = Float((bounds.height + 48) / (cell.velocity - 8)) + 2
+            cell.birthRate = Float(quantity) / (2 * cell.lifetime)
+            cell.velocityRange = 8; cell.emissionLongitude = .pi / 2; cell.emissionRange = .pi / 36
+            cell.scale = depth == 0 ? 0.34 : 0.48; cell.scaleRange = 0.08
+            cell.spinRange = 0.8; cell.alphaSpeed = 0
+            cell.color = (configuration.brandColor ? UIColor(red: 168 / 255.0, green: 85 / 255.0, blue: 247 / 255.0, alpha: 1) : UIColor.white).cgColor
             return cell
         }
         self.layer.addSublayer(layer); emitter = layer

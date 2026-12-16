@@ -599,9 +599,12 @@ let minimum = day.addingTimeInterval(23 * 3600)
 assert(localChatCombinedDate(day: day, time: time, minimum: minimum, calendar: calendar) == minimum)
 var snow = MyakoGramSnowSettings()
 assert(!snow.enabled && snow.effectiveCount == 35)
+assert(!snow.fullWidth && !snow.brandColor)
+let legacySnow = try JSONDecoder().decode(MyakoGramSnowSettings.self, from: Data(#"{"enabled":true,"count":70}"#.utf8))
+assert(legacySnow.enabled && legacySnow.effectiveCount == 70 && !legacySnow.fullWidth && !legacySnow.brandColor)
 snow.count = -100; assert(snow.effectiveCount == 0)
 snow.count = 100000; assert(snow.effectiveCount == 100)
-snow.enabled = true; snow.count = 60
+snow.enabled = true; snow.count = 60; snow.fullWidth = true; snow.brandColor = true
 let restoredSnow = try JSONDecoder().decode(MyakoGramSnowSettings.self, from: JSONEncoder().encode(snow))
 assert(restoredSnow == snow)
 ''')
