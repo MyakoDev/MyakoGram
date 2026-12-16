@@ -6,6 +6,7 @@ The probe keeps its own temporary directory for inspection, never runs clean.
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,29 @@ if not BAZEL and sys.platform == "darwin" and (ROOT / "build-input/bazel").is_fi
     BAZEL = str(ROOT / "build-input/bazel")
 if not BAZEL:
     BAZEL = shutil.which("bazel")
+
+
+class PublicCacheWorkflowSafetyTests(unittest.TestCase):
+    def test_partial_public_cache_save_is_before_private_credentials(self):
+        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        warm = workflow.index("- name: Warm public Bazel cache")
+        save = workflow.index("- name: Save public Bazel cache before loading secrets")
+        private = workflow.index("- name: Configure MyakoGram")
+        self.assertLess(warm, save)
+        self.assertLess(save, private)
+        block = workflow[save:private]
+        self.assertIn("uses: actions/cache/save@", block)
+        self.assertNotIn("secrets.", block)
+        condition = re.search(r"if: \$\{\{ (.*?) \}\}", block).group(1)
+        for enabled in (False, True):
+            for hit in ("true", "false", ""):
+                for outcome in ("success", "failure", "cancelled", "skipped", ""):
+                    with self.subTest(enabled=enabled, hit=hit, outcome=outcome):
+                        expression = condition.replace("always()", "True").replace("inputs.use_bazel_cache", repr(enabled)).replace("steps.public-build.outcome", repr(outcome)).replace("steps.bazel-cache.outputs.cache-hit", repr(hit)).replace("&&", " and ").replace("||", " or ")
+                        self.assertEqual(eval(expression, {"__builtins__": {}}, {}), enabled and outcome in ("success", "failure") and hit != "true")
+        script = (ROOT / ".github/scripts/build-ipa.sh").read_text(encoding="utf-8")
+        self.assertLess(script.index("configure-build.py public"), script.index("disk_cache=\"$cache_root/actions\""))
+        self.assertIn('disk_cache=""', script[script.index("  private)"):])
 
 
 @unittest.skipUnless(BAZEL, "Bazel 8.4.2 executable unavailable")

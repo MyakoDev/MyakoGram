@@ -215,7 +215,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
 
     private func updateSnow() {
-        guard self.isNodeLoaded else { return }
+        guard self.isViewLoaded else { return }
         let settings = MyakoGramSnowSettings.current
         guard settings.enabled else { snowView?.removeFromSuperview(); snowView = nil; return }
         let snow = snowView ?? MyakoGramSnowView(frame: view.bounds)

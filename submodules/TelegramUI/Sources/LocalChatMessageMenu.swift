@@ -60,7 +60,7 @@ func localChatReactionSheet(contents: LocalChatContents, messageId: MessageId) -
             guard let contents else { return }
             let apply = {
                 contents.updateMessage(messageId) { record in
-                    record.reaction = file?.customEmojiAlt ?? ""
+                    record.reaction = file.flatMap { TelegramMediaFile.Accessor($0).customEmojiAlt } ?? ""
                     record.reactionFileData = file.map { value in let encoder = PostboxEncoder(); encoder.encodeRootObject(value); return encoder.makeData() }
                 }
             }

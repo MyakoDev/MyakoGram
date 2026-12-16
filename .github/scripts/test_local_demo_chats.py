@@ -30,6 +30,54 @@ class LocalDemoStoreTests(unittest.TestCase):
             result = subprocess.run([SWIFT, str(script)], capture_output=True, text=True, timeout=90)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_premium_reaction_uses_real_media_accessor(self):
+        media = (ROOT / "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift").read_text(encoding="utf-8")
+        menu = (ROOT / "submodules/TelegramUI/Sources/LocalChatMessageMenu.swift").read_text(encoding="utf-8")
+        custom_case = next(line.strip() for line in media.splitlines() if line.strip().startswith("case CustomEmoji("))
+        accessor = media[media.index("public struct Accessor:"):]
+        extension = media[media.index("public extension TelegramMediaFile.Accessor") :]
+        assignment = next(line.strip() for line in menu.splitlines() if "record.reaction = file" in line)
+        # Use the production constructor, property body, attribute shape and
+        # assignment. Only the unused flatbuffer representation is substituted.
+        fixture = r'''
+public struct StickerPackReference {}
+enum Attribute {
+    case Animated
+''' + custom_case + r'''
+}
+public struct TelegramCore_TelegramMediaFileAttribute_CustomEmoji { let alt: String }
+public enum AttributeKind { case telegrammediafileattributeCustomemoji }
+public struct BufferAttribute {
+    let valueType: AttributeKind = .telegrammediafileattributeCustomemoji
+    func value<T>(type: T.Type) -> T? { nil }
+}
+public struct TelegramCore_TelegramMediaFile {
+    let attributesCount: Int32 = 0
+    func attributes(at: Int32) -> BufferAttribute? { nil }
+}
+public final class TelegramMediaFile {
+    let attributes: [Attribute]
+    init(_ attributes: [Attribute]) { self.attributes = attributes }
+    public struct Accessor {
+        let _wrappedFile: TelegramMediaFile?
+        let _wrapped: TelegramCore_TelegramMediaFile?
+        let _wrappedData: Data?
+''' + swift_fragment(accessor, "public init(_ wrapped: TelegramMediaFile)") + "\n" + swift_fragment(extension, "var customEmojiAlt:") + r'''
+    }
+}
+struct ReactionRecord { var reaction = "" }
+func selectedReaction(_ file: TelegramMediaFile?) -> String {
+    var record = ReactionRecord()
+''' + assignment + r'''
+    return record.reaction
+}
+assert(selectedReaction(nil).isEmpty)
+assert(selectedReaction(TelegramMediaFile([.Animated])).isEmpty)
+let emoji = TelegramMediaFile([.Animated, .CustomEmoji(isPremium: true, isSingleColor: false, alt: "❤️‍🔥", packReference: nil)])
+assert(selectedReaction(emoji) == "❤️‍🔥")
+'''
+        self.run_swift(fixture)
+
     def test_business_initializer_covers_custom_contents_enum(self):
         # Compile the real enum and constructor switch before the expensive build.
         # Link is unused by this switch; the fixture avoids importing TelegramCore.
@@ -820,6 +868,23 @@ assert(!fm.fileExists(atPath: abandonedURL.path))
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("xcrun"), "iPhoneOS SDK requires macOS")
 class LocalDemoEditorTypes(unittest.TestCase):
+    def test_root_snow_hook_uses_navigation_controller_ui_api(self):
+        root = (ROOT / "submodules/TelegramUI/Sources/TelegramRootController.swift").read_text(encoding="utf-8")
+        navigation = (ROOT / "submodules/Display/Source/Navigation/NavigationController.swift").read_text(encoding="utf-8")
+        declaration = next(line for line in navigation.splitlines() if line.startswith("open class NavigationController:"))
+        base = declaration.split(":", 1)[1].split(",", 1)[0].strip()
+        settings = (ROOT / "submodules/TelegramUIPreferences/Sources/MyakoGramSnowSettings.swift").read_text(encoding="utf-8")
+        snow = (ROOT / "submodules/TelegramUI/Sources/MyakoGramSnowView.swift").read_text(encoding="utf-8").replace("import TelegramUIPreferences", "")
+        fixture = settings + "\n" + snow + "\nclass NavigationController: " + base + " {}\n"
+        fixture += "final class TelegramRootController: NavigationController {\nprivate var snowView: MyakoGramSnowView?\n"
+        fixture += swift_fragment(root, "private func updateSnow()") + "\n}\n"
+        sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "RootSnow.swift"
+            path.write_text(fixture, encoding="utf-8")
+            result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk, str(path)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_snow_view_iphoneos_sdk(self):
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
         settings = ROOT / "submodules/TelegramUIPreferences/Sources/MyakoGramSnowSettings.swift"

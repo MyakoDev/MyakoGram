@@ -153,7 +153,9 @@ jobs:
           du -sh "$RUNNER_TEMP/myakogram-public-bazel-cache"
 
       - name: Save public Bazel cache before loading secrets
-        if: ${{ inputs.use_bazel_cache && steps.bazel-cache.outputs.cache-hit != 'true' }}
+        # A failed public pass still contains reusable, placeholder-only actions.
+        # This step remains before private configuration and never saves it.
+        if: ${{ always() && inputs.use_bazel_cache && (steps.public-build.outcome == 'success' || steps.public-build.outcome == 'failure') && steps.bazel-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         uses: actions/cache/save@v5
         with:
