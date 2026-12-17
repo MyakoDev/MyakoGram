@@ -727,8 +727,16 @@ public func chatServiceBackgroundColor(wallpaper: TelegramWallpaper, mediaBox: M
     }
 }
 
+private func myakoGramAppearanceUpdates() -> Signal<Bool, NoError> {
+    return Signal { subscriber in
+        let observer = NotificationCenter.default.addObserver(forName: MyakoGramAppearance.updatedNotification, object: nil, queue: .main) { _ in subscriber.putNext(true) }
+        subscriber.putNext(true)
+        return ActionDisposable { NotificationCenter.default.removeObserver(observer) }
+    }
+}
+
 public func updatedPresentationData(accountManager: AccountManager<TelegramAccountManagerTypes>, applicationInForeground: Signal<Bool, NoError>, systemUserInterfaceStyle: Signal<WindowUserInterfaceStyle, NoError>) -> Signal<PresentationData, NoError> {
-    return combineLatest(accountManager.sharedData(keys: [SharedDataKeys.localizationSettings, ApplicationSpecificSharedDataKeys.presentationThemeSettings, ApplicationSpecificSharedDataKeys.contactSynchronizationSettings]), systemUserInterfaceStyle)
+    let base: Signal<PresentationData, NoError> = combineLatest(accountManager.sharedData(keys: [SharedDataKeys.localizationSettings, ApplicationSpecificSharedDataKeys.presentationThemeSettings, ApplicationSpecificSharedDataKeys.contactSynchronizationSettings]), systemUserInterfaceStyle)
     |> mapToSignal { sharedData, systemUserInterfaceStyle -> Signal<PresentationData, NoError> in
         let themeSettings: PresentationThemeSettings
         if let current = sharedData.entries[ApplicationSpecificSharedDataKeys.presentationThemeSettings]?.get(PresentationThemeSettings.self) {
@@ -846,6 +854,18 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
                 }
             }
         }
+    }
+    return combineLatest(base, myakoGramAppearanceUpdates())
+    |> map { data, _ -> PresentationData in
+        let appearance = MyakoGramAppearance.shared.settings
+        guard appearance.backgroundFile != nil || appearance.interfaceFont != "system" || appearance.messageFont != "system" else { return data }
+        // A fresh theme identity invalidates existing text/layout caches only on
+        // settings changes, using the normal presentation-data update pipeline.
+        var theme = data.theme.withUpdated(referenceTheme: data.theme.referenceTheme)
+        if appearance.backgroundFile != nil {
+            theme = theme.withUpdated(chatList: theme.chatList.withUpdated(itemBackgroundColor: .clear))
+        }
+        return data.withUpdated(theme: theme)
     }
 }
 

@@ -170,6 +170,9 @@ private final class WhiteGramFolderMenuButton: UIControl {
 }
 
 public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDelegate {
+    private var appearanceBackgroundColor: UIColor {
+        return MyakoGramAppearance.shared.settings.backgroundFile == nil ? self.presentationData.theme.chatList.backgroundColor : .clear
+    }
     private let context: AccountContext
     private weak var controller: ChatListControllerImpl?
     let location: ChatListControllerLocation
@@ -634,7 +637,7 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
 
         super.init()
 
-        self.backgroundColor = presentationData.theme.chatList.backgroundColor
+        self.backgroundColor = self.appearanceBackgroundColor
 
         let itemNode = ChatListContainerItemNode(context: self.context, controller: self.controller, location: self.location, filter: nil, chatListMode: chatListMode, previewing: self.previewing, isInlineMode: self.isInlineMode, controlsHistoryPreload: self.controlsHistoryPreload, presentationData: presentationData, animationCache: self.animationCache, animationRenderer: self.animationRenderer, becameEmpty: { [weak self] filter in
             self?.filterBecameEmpty(filter)
@@ -907,9 +910,9 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
 
         if let validLayout = self.validLayout {
             if let _ = validLayout.inlineNavigationLocation {
-                self.backgroundColor = self.presentationData.theme.chatList.backgroundColor.mixedWith(self.presentationData.theme.chatList.pinnedItemBackgroundColor, alpha: validLayout.inlineNavigationTransitionFraction)
+                self.backgroundColor = self.appearanceBackgroundColor.mixedWith(self.presentationData.theme.chatList.pinnedItemBackgroundColor, alpha: validLayout.inlineNavigationTransitionFraction)
             } else {
-                self.backgroundColor = self.presentationData.theme.chatList.backgroundColor
+                self.backgroundColor = self.appearanceBackgroundColor
             }
         }
 
@@ -1361,9 +1364,9 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
         self.isUserInteractionEnabled = !isReorderingFilters
 
         if let _ = inlineNavigationLocation {
-            transition.updateBackgroundColor(node: self, color: self.presentationData.theme.chatList.backgroundColor.mixedWith(self.presentationData.theme.chatList.pinnedItemBackgroundColor, alpha: inlineNavigationTransitionFraction))
+            transition.updateBackgroundColor(node: self, color: self.appearanceBackgroundColor.mixedWith(self.presentationData.theme.chatList.pinnedItemBackgroundColor, alpha: inlineNavigationTransitionFraction))
         } else {
-            transition.updateBackgroundColor(node: self, color: self.presentationData.theme.chatList.backgroundColor)
+            transition.updateBackgroundColor(node: self, color: self.appearanceBackgroundColor)
         }
 
         self.panRecognizer?.isEnabled = !isEditing
@@ -1460,6 +1463,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private let context: AccountContext
     private let location: ChatListControllerLocation
     private var presentationData: PresentationData
+    private let appearanceBackground = MyakoGramChatListBackgroundView(frame: .zero)
     private let animationCache: AnimationCache
     private let animationRenderer: MultiAnimationRenderer
 
@@ -1661,6 +1665,10 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     override func didLoad() {
         super.didLoad()
 
+        self.view.insertSubview(self.appearanceBackground, at: 0)
+        self.appearanceBackground.frame = self.bounds
+        self.appearanceBackground.update(dark: self.presentationData.theme.overallDarkAppearance, baseColor: self.presentationData.theme.chatList.backgroundColor)
+
         let tapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
         self.tapRecognizer = tapRecognizer
         self.view.addGestureRecognizer(tapRecognizer)
@@ -1740,6 +1748,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.presentationData = presentationData
 
         self.backgroundColor = self.presentationData.theme.chatList.backgroundColor
+        self.appearanceBackground.update(dark: presentationData.theme.overallDarkAppearance, baseColor: presentationData.theme.chatList.backgroundColor)
 
         self.mainContainerNode.updatePresentationData(presentationData)
         self.inlineStackContainerNode?.updatePresentationData(presentationData)
@@ -2157,6 +2166,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
 
     func containerLayoutUpdated(_ layout: ContainerViewLayout, navigationBarHeight: CGFloat, visualNavigationHeight: CGFloat, cleanNavigationBarHeight: CGFloat, storiesInset: CGFloat, transition: ContainedViewLayoutTransition) {
+        self.appearanceBackground.frame = CGRect(origin: .zero, size: layout.size)
         var navigationBarHeight = navigationBarHeight
         var visualNavigationHeight = visualNavigationHeight
         var cleanNavigationBarHeight = cleanNavigationBarHeight

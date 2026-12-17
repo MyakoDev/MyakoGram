@@ -113,7 +113,7 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
     case formatting
     case messageArchive
     case webSocketProxy
-    case snow
+    case customization
     case myakoPush
     
     func title(strings: PresentationStrings) -> String {
@@ -138,8 +138,8 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return whiteGramString(strings, ru: "Архив сообщений", en: "Message Archive")
         case .webSocketProxy:
             return whiteGramString(strings, ru: "Встроенный прокси", en: "Built-in Proxy")
-        case .snow:
-            return whiteGramString(strings, ru: "Падающие снежинки", en: "Falling Snowflakes")
+        case .customization:
+            return whiteGramString(strings, ru: "Кастомизация", en: "Customization")
         case .myakoPush:
             return whiteGramString(strings, ru: "Уведомления", en: "Notifications")
         }
@@ -167,7 +167,7 @@ private enum WhiteGramSettingsCategory: Int32, CaseIterable {
             return PresentationResourcesSettings.chatFolders
         case .webSocketProxy:
             return PresentationResourcesSettings.settings
-        case .snow:
+        case .customization:
             return PresentationResourcesSettings.appearance
         case .myakoPush:
             return PresentationResourcesSettings.notifications
@@ -272,8 +272,10 @@ public func whiteGramSettingsController(context: AccountContext) -> ViewControll
                 pushController?(myakoGramMessageArchiveController(context: context))
             case .webSocketProxy:
                 pushController?(myakoGramWebSocketProxyController(context: context))
-            case .snow:
-                pushController?(myakoGramSnowSettingsController(context: context))
+            case .customization:
+                pushController?(myakoGramCustomizationController(context: context, openSnow: {
+                    pushController?(myakoGramSnowSettingsController(context: context))
+                }))
             case .myakoPush:
                 pushController?(myakoGramPushSettingsController(context: context))
             }

@@ -159,6 +159,8 @@ public struct Font {
     private static let cache = Cache()
     
     public static func with(size: CGFloat, design: Design = .regular, weight: Weight = .regular, width: Width = .standard, traits: Traits = []) -> UIFont {
+        if design == .regular, width == .standard, !traits.contains(.monospacedNumbers),
+           let custom = MyakoGramAppearance.shared.interfaceFont(size: size, weight: weight.weight, italic: traits.contains(.italic)) { return custom }
         let key = "\(size)_\(design.key)_\(weight.key)_\(width.key)_\(traits.rawValue)"
         
         if let cachedFont = self.cache.get(key) {
@@ -281,18 +283,22 @@ public struct Font {
     }
     
     public static func regular(_ size: CGFloat) -> UIFont {
+        if let custom = MyakoGramAppearance.shared.interfaceFont(size: size) { return custom }
         return UIFont.systemFont(ofSize: size)
     }
     
     public static func medium(_ size: CGFloat) -> UIFont {
+        if let custom = MyakoGramAppearance.shared.interfaceFont(size: size, weight: .medium) { return custom }
         return UIFont.systemFont(ofSize: size, weight: UIFont.Weight.medium)
     }
     
     public static func semibold(_ size: CGFloat) -> UIFont {
+        if let custom = MyakoGramAppearance.shared.interfaceFont(size: size, weight: .semibold) { return custom }
         return UIFont.systemFont(ofSize: size, weight: UIFont.Weight.semibold)
     }
     
     public static func bold(_ size: CGFloat) -> UIFont {
+        if let custom = MyakoGramAppearance.shared.interfaceFont(size: size, weight: .bold) { return custom }
         if #available(iOS 8.2, *) {
             return UIFont.boldSystemFont(ofSize: size)
         } else {
@@ -305,10 +311,12 @@ public struct Font {
     }
     
     public static func light(_ size: CGFloat) -> UIFont {
+        if let custom = MyakoGramAppearance.shared.interfaceFont(size: size, weight: .light) { return custom }
         return UIFont.systemFont(ofSize: size, weight: UIFont.Weight.light)
     }
     
     public static func semiboldItalic(_ size: CGFloat) -> UIFont {
+        if let custom = MyakoGramAppearance.shared.interfaceFont(size: size, weight: .semibold, italic: true) { return custom }
         if let descriptor = UIFont.systemFont(ofSize: size).fontDescriptor.withSymbolicTraits([.traitBold, .traitItalic]) {
             return UIFont(descriptor: descriptor, size: size)
         } else {
@@ -333,6 +341,7 @@ public struct Font {
     }
     
     public static func italic(_ size: CGFloat) -> UIFont {
+        if let custom = MyakoGramAppearance.shared.interfaceFont(size: size, italic: true) { return custom }
         return UIFont.italicSystemFont(ofSize: size)
     }
 }

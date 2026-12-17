@@ -1645,6 +1645,7 @@ plist_fragment(
         <string>SFCompactRounded-Semibold.otf</string>
         <string>AremacFS-Regular.otf</string>
         <string>AremacFS-Semibold.otf</string>
+        <string>Monocraft.ttf</string>
     </array>
     <key>UIBackgroundModes</key>
     <array>

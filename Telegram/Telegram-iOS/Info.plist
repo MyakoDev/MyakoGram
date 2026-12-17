@@ -434,6 +434,7 @@
 	<key>UIAppFonts</key>
 	<array>
 		<string>SFCompactRounded-Semibold.otf</string>
+		<string>Monocraft.ttf</string>
 	</array>
 	<key>UIBackgroundModes</key>
 	<array>

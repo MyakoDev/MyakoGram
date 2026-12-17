@@ -54,13 +54,13 @@ public final class ChatPresentationData {
         self.isPreview = isPreview
         
         let baseFontSize = fontSize.baseDisplaySize
-        self.messageFont = Font.regular(baseFontSize)
-        self.messageEmojiFont = Font.regular(53.0)
-        self.messageBoldFont = Font.bold(baseFontSize)
-        self.messageItalicFont = Font.italic(baseFontSize)
-        self.messageBoldItalicFont = Font.semiboldItalic(baseFontSize)
+        self.messageFont = MyakoGramAppearance.shared.messageFont(size: baseFontSize)
+        self.messageEmojiFont = UIFont.systemFont(ofSize: 53.0)
+        self.messageBoldFont = MyakoGramAppearance.shared.messageFont(size: baseFontSize, weight: .bold)
+        self.messageItalicFont = MyakoGramAppearance.shared.messageFont(size: baseFontSize, italic: true)
+        self.messageBoldItalicFont = MyakoGramAppearance.shared.messageFont(size: baseFontSize, weight: .semibold, italic: true)
         self.messageFixedFont = Font.monospace(baseFontSize)
-        self.messageBlockQuoteFont = Font.regular(baseFontSize - 1.0)
+        self.messageBlockQuoteFont = MyakoGramAppearance.shared.messageFont(size: baseFontSize - 1.0)
         
         self.animatedEmojiScale = animatedEmojiScale
     }
