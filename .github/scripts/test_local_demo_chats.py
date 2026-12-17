@@ -97,7 +97,8 @@ assert(noPosts.percent == 100)
     def test_snow_modes_and_named_synthetic_avatar_gradient(self):
         snow = (ROOT / "submodules/TelegramUI/Sources/MyakoGramSnowView.swift").read_text(encoding="utf-8")
         avatar = (ROOT / "submodules/AvatarNode/Sources/AvatarNode.swift").read_text(encoding="utf-8")
-        self.run_swift(swift_fragment(snow, "func myakoGramSnowRegion") + "\n" + swift_fragment(avatar, "func avatarPlaceholderColorIndex") + r'''
+        # UIKit imports this overlay in the app; the standalone host fixture must too.
+        self.run_swift("import CoreGraphics\n" + swift_fragment(snow, "func myakoGramSnowRegion") + "\n" + swift_fragment(avatar, "func avatarPlaceholderColorIndex") + r'''
 let screen = CGRect(x: 0, y: 0, width: 393, height: 852)
 let island = myakoGramSnowRegion(bounds: screen, fullWidth: false, topInset: 59)
 assert(island.midX == screen.midX && island.width <= 220 && island.maxY < 150 && screen.contains(island))
