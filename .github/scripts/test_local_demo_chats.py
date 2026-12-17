@@ -1053,6 +1053,53 @@ assert(!fm.fileExists(atPath: abandonedURL.path))
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("xcrun"), "iPhoneOS SDK requires macOS")
 class LocalDemoEditorTypes(unittest.TestCase):
+    def test_complete_avatar_import_helper_with_real_signal_module(self):
+        sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+        source = (ROOT / "submodules/TelegramUI/Sources/LocalChatAvatarImport.swift").read_text(encoding="utf-8")
+        source = "\n".join(line for line in source.splitlines() if not line.startswith(("import Postbox", "import TelegramCore", "import AccountContext")))
+        user = (ROOT / "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift").read_text(encoding="utf-8")
+        photo = next(line.strip().replace("public ", "", 1) for line in user.splitlines() if line.strip().startswith("public let photo:"))
+        resource = (ROOT / "submodules/Postbox/Sources/MediaResource.swift").read_text(encoding="utf-8")
+        box = (ROOT / "submodules/Postbox/Sources/MediaBox.swift").read_text(encoding="utf-8")
+        # Compile the actual helper and actual SwiftSignalKit, not a substitute
+        # pipe operator/Signal implementation. Only account/network boundaries
+        # and unrelated media coding are adapters; no network request is made.
+        fixture = "import Foundation\nimport SwiftSignalKit\n" + swift_fragment(resource, "public struct MediaResourceId") + "\n" + swift_fragment(box, "public struct MediaResourceData") + r'''
+typealias PeerId = Int64
+struct PixelDimensions { let width: Int32; let height: Int32 }
+protocol TelegramMediaResource { var id: MediaResourceId { get } }
+final class TelegramMediaImageRepresentation {
+    let dimensions: PixelDimensions; let resource: TelegramMediaResource
+    init(dimensions: PixelDimensions, resource: TelegramMediaResource) { self.dimensions = dimensions; self.resource = resource }
+}
+struct TelegramUser {
+    let id: PeerId
+''' + photo + r'''
+}
+struct PeerReference { init?(_ user: TelegramUser) {} }
+enum MediaResourceUserLocation { case peer(PeerId) }
+enum MediaResourceUserContentType { case avatar }
+enum MediaResourceReference { case avatar(peer: PeerReference, resource: TelegramMediaResource) }
+enum FetchResourceSourceType { case remote }
+enum FetchResourceError { case generic }
+final class MediaBox {
+    func resourceData(_ resource: TelegramMediaResource) -> Signal<MediaResourceData, NoError> { .never() }
+}
+struct Postbox { let mediaBox = MediaBox() }
+struct Account { let postbox = Postbox() }
+final class AccountContext { let account = Account() }
+func fetchedMediaResource(mediaBox: MediaBox, userLocation: MediaResourceUserLocation, userContentType: MediaResourceUserContentType, reference: MediaResourceReference) -> Signal<FetchResourceSourceType, FetchResourceError> { .never() }
+''' + source
+        signals = sorted((ROOT / "submodules/SSignalKit/SwiftSignalKit/Source").glob("*.swift"))
+        with tempfile.TemporaryDirectory() as temp:
+            module = Path(temp) / "SwiftSignalKit.swiftmodule"
+            result = subprocess.run(["xcrun", "swiftc", "-emit-module", "-module-name", "SwiftSignalKit", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk, *map(str, signals), "-emit-module-path", str(module)], capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            path = Path(temp) / "AvatarImport.swift"
+            path.write_text(fixture, encoding="utf-8")
+            result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk, "-I", temp, str(path)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_lightweight_video_writer_iphoneos_sdk(self):
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
         result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk,

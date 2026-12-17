@@ -9,9 +9,12 @@ import AccountContext
 // Neither timeout nor a private/missing photo clears an existing local photo.
 func localChatImportAvatar(context: AccountContext, user: TelegramUser) -> Signal<URL?, NoError> {
     guard let peer = PeerReference(user), !user.photo.isEmpty else { return .single(nil) }
-    let sorted = user.photo.sorted { $0.dimensions.width < $1.dimensions.width }
-    let preferred = sorted.first(where: { $0.dimensions.width >= 320 }) ?? sorted.last!
-    var candidates = [preferred]
+    let sorted: [TelegramMediaImageRepresentation] = user.photo.sorted { $0.dimensions.width < $1.dimensions.width }
+    let preferred: TelegramMediaImageRepresentation
+    if let representation = sorted.first(where: { $0.dimensions.width >= 320 }) { preferred = representation }
+    else if let representation = sorted.last { preferred = representation }
+    else { return .single(nil) }
+    var candidates: [TelegramMediaImageRepresentation] = [preferred]
     if let small = sorted.first, small.resource.id != preferred.resource.id { candidates.append(small) }
     func attempt(_ index: Int) -> Signal<URL?, NoError> {
         guard index < candidates.count else { return .single(nil) }
@@ -28,7 +31,7 @@ func localChatImportAvatar(context: AccountContext, user: TelegramUser) -> Signa
             })
             return ActionDisposable { fetch.dispose(); data.dispose() }
         }
-        return result |> timeout(7, queue: .mainQueue(), alternate: .single(nil)) |> mapToSignal { value in
+        return result |> timeout(7, queue: .mainQueue(), alternate: Signal<URL?, NoError>.single(nil)) |> mapToSignal { (value: URL?) -> Signal<URL?, NoError> in
             if let value { return .single(value) }
             return attempt(index + 1)
         }
