@@ -23,6 +23,91 @@ def swift_fragment(source, marker, opening="{", closing="}"):
 
 @unittest.skipUnless(SWIFT, "Swift toolchain unavailable")
 class LocalDemoStoreTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "darwin", "AVFoundation runtime requires macOS")
+    def test_still_video_has_original_duration_no_audio_and_small_payload(self):
+        writer = (ROOT / "submodules/TelegramUI/Sources/LocalChatStillVideo.swift").read_text(encoding="utf-8")
+        self.run_swift(writer + r'''
+let bitmap = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+bitmap.setFillColor(CGColor(gray: 0.5, alpha: 1)); bitmap.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+let picture = bitmap.makeImage()!
+var completed = false
+var output: URL?
+let writer = LocalChatStillVideoWriter { url in output = url; completed = true }
+writer.start(image: picture, duration: 123.4)
+let deadline = Date().addingTimeInterval(15)
+while !completed && Date() < deadline { _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+assert(completed && output != nil)
+let path = output!
+defer { try? FileManager.default.removeItem(at: path) }
+let asset = AVURLAsset(url: path)
+assert(abs(CMTimeGetSeconds(asset.duration) - 123.4) < 0.2)
+assert(asset.tracks(withMediaType: .audio).isEmpty)
+assert(!asset.tracks(withMediaType: .video).isEmpty)
+let size = try FileManager.default.attributesOfItem(atPath: path.path)[.size] as! NSNumber
+assert(size.intValue < 80 * 1024)
+withExtendedLifetime(writer) {}
+''')
+
+    def test_import_draft_merge_keeps_identity_replies_reservations_and_cancel(self):
+        self.run_swift(r'''
+let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+defer { try? FileManager.default.removeItem(at: root) }
+let store = try LocalDemoStore(directory: root)
+let source = root.appendingPathComponent("source.jpg")
+try Data([1, 2, 3]).write(to: source)
+let token = try store.importFile(source, ext: "jpg", reserve: true)
+let storedPath = try store.file(token).path
+var draft = LocalDemoChat(); let uuid = draft.id
+var first = LocalDemoMessage(); first.importedPeer = 42; first.importedMessage = 1; first.attachments = [token]; first.lightweightMedia = true
+try draft.appendImportedMessages([first])
+assert(store.chats.isEmpty && draft.id == uuid && draft.messages.count == 1)
+var duplicate = first; duplicate.id = UUID()
+var reply = LocalDemoMessage(); reply.importedPeer = 42; reply.importedMessage = 2; reply.replyTo = duplicate.id
+try draft.appendImportedMessages([duplicate, reply])
+assert(draft.messages.count == 2 && draft.messages.first(where: { $0.id == reply.id })?.replyTo == first.id)
+let before = draft
+do { try draft.appendImportedMessages((0..<5000).map { _ in LocalDemoMessage() }); assertionFailure("capacity") } catch {}
+assert(draft == before && FileManager.default.fileExists(atPath: storedPath))
+try store.update { $0 = [draft] }
+store.releaseFiles([token])
+assert(FileManager.default.fileExists(atPath: storedPath))
+let restored = try LocalDemoStore(directory: root).chats[0]
+assert(restored.messages.first(where: { $0.id == first.id })?.lightweightMedia == true)
+try store.update { $0.removeAll() }
+assert(!FileManager.default.fileExists(atPath: storedPath))
+''')
+
+    def test_profile_progress_counts_completed_work_only(self):
+        progress = (ROOT / "submodules/TelegramCore/Sources/Settings/MyakoGramLocalImportProgress.swift").read_text(encoding="utf-8")
+        self.run_swift(progress + r'''
+var p = LocalProfileImportProgress(includePublications: true)
+assert(p.percent == 0)
+var previous = 0
+for stage in LocalProfileImportProgress.Stage.allCases where stage != .save {
+    p.complete(stage); assert(p.percent >= previous && p.percent < 100)
+    let before = p.percent; p.complete(stage); assert(p.percent == before); previous = before
+}
+assert(p.percent < 100); p.complete(.save); assert(p.percent == 100)
+var noPosts = LocalProfileImportProgress(includePublications: false)
+noPosts.complete(.publications); assert(noPosts.percent == 0)
+for stage in LocalProfileImportProgress.Stage.allCases { noPosts.complete(stage) }
+assert(noPosts.percent == 100)
+''')
+
+    def test_snow_modes_and_named_synthetic_avatar_gradient(self):
+        snow = (ROOT / "submodules/TelegramUI/Sources/MyakoGramSnowView.swift").read_text(encoding="utf-8")
+        avatar = (ROOT / "submodules/AvatarNode/Sources/AvatarNode.swift").read_text(encoding="utf-8")
+        self.run_swift(swift_fragment(snow, "func myakoGramSnowRegion") + "\n" + swift_fragment(avatar, "func avatarPlaceholderColorIndex") + r'''
+let screen = CGRect(x: 0, y: 0, width: 393, height: 852)
+let island = myakoGramSnowRegion(bounds: screen, fullWidth: false, topInset: 59)
+assert(island.midX == screen.midX && island.width <= 220 && island.maxY < 150 && screen.contains(island))
+assert(myakoGramSnowRegion(bounds: screen, fullWidth: true, topInset: 59) == screen)
+assert(myakoGramSnowRegion(bounds: .zero, fullWidth: false, topInset: 59) == .zero)
+assert(avatarPlaceholderColorIndex(id: 12345, emptyNamespace: true) == 12345)
+assert(avatarPlaceholderColorIndex(id: -1, emptyNamespace: true) == -1)
+assert(avatarPlaceholderColorIndex(id: nil, emptyNamespace: false) == -1)
+assert(avatarPlaceholderColorIndex(id: -123, emptyNamespace: false) == 123)
+''')
     def test_push_chat_target_rejects_malformed_and_overflowing_identifiers(self):
         target = (ROOT / "submodules/TelegramUIPreferences/Sources/MyakoGramPushChatTarget.swift").read_text(encoding="utf-8")
         self.run_swift(target + r'''
@@ -967,6 +1052,12 @@ assert(!fm.fileExists(atPath: abandonedURL.path))
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("xcrun"), "iPhoneOS SDK requires macOS")
 class LocalDemoEditorTypes(unittest.TestCase):
+    def test_lightweight_video_writer_iphoneos_sdk(self):
+        sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
+        result = subprocess.run(["xcrun", "swiftc", "-typecheck", "-swift-version", "5", "-warnings-as-errors", "-target", "arm64-apple-ios13.0", "-sdk", sdk,
+                                 str(ROOT / "submodules/TelegramUI/Sources/LocalChatStillVideo.swift")], capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_history_import_form_iphoneos_sdk(self):
         source = (ROOT / "submodules/TelegramUI/Sources/LocalChatHistoryImport.swift").read_text(encoding="utf-8")
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()

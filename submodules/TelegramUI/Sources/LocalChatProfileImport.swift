@@ -37,6 +37,12 @@ final class LocalChatProfileImport {
     private var giftsDone = false
     private var giftsFinalizing = false
     private var partial = false
+    private var progress = LocalProfileImportProgress(includePublications: false)
+    var progressUpdated: ((LocalProfileImportProgress, String) -> Void)?
+    private func completedStage(_ stage: LocalProfileImportProgress.Stage, ru: String, en: String) {
+        progress.complete(stage)
+        progressUpdated?(progress, context.sharedContext.currentPresentationData.with { $0.strings.baseLanguageCode.hasPrefix("ru") } ? ru : en)
+    }
     init(context: AccountContext, store: LocalDemoStore, keepFile: @escaping (String) -> Void) {
         self.context = context; self.store = store; self.keepFile = keepFile
     }
@@ -53,6 +59,8 @@ final class LocalChatProfileImport {
         completion(profile, avatar, partial || force, avatarDone)
     }
     func start(username: String, includePublications: Bool, completion: @escaping (LocalDemoChat?, URL?, Bool, Bool) -> Void) {
+        progress = LocalProfileImportProgress(includePublications: includePublications)
+        progressUpdated?(progress, context.sharedContext.currentPresentationData.with { $0.strings.baseLanguageCode.hasPrefix("ru") } ? "Поиск профиля" : "Finding profile")
         storiesDone = !includePublications
         publicationReport = includePublications ? LocalDemoPublicationImportReport() : nil
         self.completion = completion
@@ -68,6 +76,7 @@ final class LocalChatProfileImport {
         |> take(1) |> deliverOnMainQueue).start(next: { [weak self] result in
             guard let self, self.completion != nil else { return }
             guard case let .result(peer) = result, case let .user(user)? = peer else { self.finish(force: true); return }
+            self.completedStage(.resolve, ru: "Профиль найден", en: "Profile found")
             self.load(user)
         }))
     }
@@ -108,6 +117,7 @@ final class LocalChatProfileImport {
                 if chat.online != true { chat.lastSeen = Date(timeIntervalSince1970: TimeInterval(until)) }
             }
             self.profile = chat
+            self.completedStage(.details, ru: "Данные профиля обработаны", en: "Profile details processed")
             self.loadAvatar(user)
             self.loadGifts(user.id)
             if !self.storiesDone { self.loadPublications(user) }
@@ -157,7 +167,9 @@ final class LocalChatProfileImport {
                     partial = true
                     if report.imported == 0 { profile?.publications = nil }
                 }
-                storiesDone = true; finish()
+                storiesDone = true
+                completedStage(.publications, ru: "Публикации обработаны", en: "Publications processed")
+                finish()
             }
             return
         }
@@ -209,12 +221,12 @@ final class LocalChatProfileImport {
         }))
     }
     private func loadAvatar(_ user: TelegramUser) {
-        guard let representation = user.photo.last, let reference = PeerReference(user) else { avatarDone = true; finish(); return }
-        let resource = representation.resource
-        disposables.add(fetchedMediaResource(mediaBox: context.account.postbox.mediaBox, userLocation: .peer(user.id), userContentType: .avatar, reference: .avatar(peer: reference, resource: resource)).start())
-        disposables.add((context.account.postbox.mediaBox.resourceData(resource) |> filter { $0.complete } |> take(1) |> deliverOnMainQueue).start(next: { [weak self] data in
+        disposables.add(localChatImportAvatar(context: context, user: user).start(next: { [weak self] url in
             guard let self, self.completion != nil else { return }
-            self.avatar = URL(fileURLWithPath: data.path); self.avatarDone = true; self.finish()
+            self.avatar = url; self.avatarDone = url != nil || user.photo.isEmpty
+            if !self.avatarDone { self.partial = true }
+            else { self.completedStage(.avatar, ru: "Фото профиля обработано", en: "Profile photo processed") }
+            self.finish()
         }))
     }
     private func loadGifts(_ peerId: PeerId) {
@@ -231,7 +243,9 @@ final class LocalChatProfileImport {
                 }
                 return result
             }
-            self.collectionsDone = true; self.finish()
+            self.collectionsDone = true
+            self.completedStage(.collections, ru: "Коллекции подарков обработаны", en: "Gift collections processed")
+            self.finish()
         }))
         disposables.add((source.state |> deliverOnMainQueue).start(next: { [weak self, weak source] state in
             guard let self, self.completion != nil, !self.giftsFinalizing, case let .ready(more, _) = state.dataState else { return }
@@ -245,10 +259,13 @@ final class LocalChatProfileImport {
             }
             if more && state.gifts.count < 200 { source?.loadMore(); return }
             self.partial = self.partial || more; self.giftsFinalizing = true
+            self.completedStage(.gifts, ru: "Список подарков обработан", en: "Gift list processed")
             guard let chat = self.profile else { self.giftsDone = true; self.finish(); return }
             self.disposables.add(localChatCacheProfileMedia(context: self.context, chat: chat, completion: { [weak self] in
                 guard let self, self.completion != nil else { return }
-                self.giftsDone = true; self.finish()
+                self.giftsDone = true
+                self.completedStage(.assets, ru: "Оформление профиля обработано", en: "Profile artwork processed")
+                self.finish()
             }))
         }))
     }

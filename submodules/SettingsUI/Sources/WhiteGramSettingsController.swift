@@ -2156,10 +2156,10 @@ private func whiteGramChatFoldersSettingsController(context: AccountContext) -> 
 
 private enum MyakoGramSnowEntry: ItemListNodeEntry {
     case controls(MyakoGramSnowSettings)
-    case fullWidth(MyakoGramSnowSettings)
+    case mode(MyakoGramSnowSettings, Bool)
     case color(MyakoGramSnowSettings)
     case info
-    var stableId: Int32 { switch self { case .controls: return 0; case .fullWidth: return 1; case .color: return 2; case .info: return 3 } }
+    var stableId: Int32 { switch self { case .controls: return 0; case let .mode(_, full): return full ? 2 : 1; case .color: return 3; case .info: return 4 } }
     var section: ItemListSectionId { 0 }
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.stableId < rhs.stableId }
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
@@ -2167,12 +2167,12 @@ private enum MyakoGramSnowEntry: ItemListNodeEntry {
         switch self {
         case let .controls(settings):
             return WhiteGramStickerSizeSliderItem(presentationData: presentationData, value: Int32(settings.effectiveCount), showTime: settings.enabled, sectionId: section, updatedSize: { count in update { $0.count = Int(count) } }, updatedShowTime: { enabled in update { $0.enabled = enabled } }, valueSuffix: "", toggleTitle: whiteGramString(presentationData, ru: "Падающие снежинки", en: "Falling Snowflakes"))
-        case let .fullWidth(settings):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: whiteGramString(presentationData, ru: "По всей ширине экрана", en: "Full Screen Width"), value: settings.fullWidth, sectionId: section, style: .blocks, updated: { value in update { $0.fullWidth = value } })
+        case let .mode(settings, full):
+            return ItemListCheckboxItem(presentationData: presentationData, systemStyle: .glass, title: full ? whiteGramString(presentationData, ru: "По всему экрану", en: "Across the Screen") : whiteGramString(presentationData, ru: "Около островка", en: "Around the Island"), style: .left, checked: settings.fullWidth == full, zeroSeparatorInsets: false, sectionId: section, action: { update { $0.fullWidth = full } })
         case let .color(settings):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: whiteGramString(presentationData, ru: "Фирменный цвет MyakoGram", en: "MyakoGram Brand Color"), value: settings.brandColor, sectionId: section, style: .blocks, updated: { value in update { $0.brandColor = value } })
         case .info:
-            return ItemListTextItem(presentationData: presentationData, text: .plain(whiteGramString(presentationData, ru: "Без фирменного цвета снежинки натурально-белые. Полная ширина распределяет снег по всему экрану; иначе он падает справа. Количество: 0–100, в энергосбережении до 25. Анимация выключена по умолчанию, останавливается в фоне и учитывает уменьшение движения.", en: "Without brand color, snowflakes are natural white. Full width spreads snow across the screen; otherwise it falls on the right. Count: 0–100, capped at 25 in Low Power Mode. Disabled by default, paused in the background and respects Reduce Motion.")), sectionId: section)
+            return ItemListTextItem(presentationData: presentationData, text: .plain(whiteGramString(presentationData, ru: "Два режима: снег по всему экрану или компактно около островка сверху. Без фирменного цвета снежинки натурально-белые. Количество: 0–100, в энергосбережении до 25. По умолчанию выключено; учитываются фон и уменьшение движения.", en: "Two modes: snow across the screen or in a compact area around the island at the top. Without brand color, snowflakes are natural white. Count: 0–100, capped at 25 in Low Power Mode. Off by default; respects background state and Reduce Motion.")), sectionId: section)
         }
     }
 }
@@ -2185,7 +2185,7 @@ private func myakoGramSnowSettingsController(context: AccountContext) -> ViewCon
         promise.set(next)
     }
     let signal = combineLatest(context.sharedContext.presentationData, promise.get()) |> deliverOnMainQueue |> map { data, settings in
-        return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(whiteGramString(data.strings, ru: "Падающие снежинки", en: "Falling Snowflakes")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: [MyakoGramSnowEntry.controls(settings), .fullWidth(settings), .color(settings), .info], style: .blocks), update))
+        return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(whiteGramString(data.strings, ru: "Падающие снежинки", en: "Falling Snowflakes")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: [MyakoGramSnowEntry.controls(settings), .mode(settings, false), .mode(settings, true), .color(settings), .info], style: .blocks), update))
     }
     return ItemListController(context: context, state: signal)
 }

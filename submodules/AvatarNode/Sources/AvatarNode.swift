@@ -72,20 +72,18 @@ private class AvatarNodeParameters: NSObject {
     }
 }
 
+func avatarPlaceholderColorIndex(id: Int64?, emptyNamespace: Bool) -> Int {
+    guard let id, !(emptyNamespace && id <= 0) else { return -1 }
+    return Int(clamping: id.magnitude)
+}
+
 public func calculateAvatarColors(context: AccountContext?, explicitColorIndex: Int?, peerId: EnginePeer.Id?, nameColor: PeerColor?, icon: AvatarNodeIcon, theme: PresentationTheme?) -> [UIColor] {
     let colorIndex: Int
     if let explicitColorIndex = explicitColorIndex {
         colorIndex = explicitColorIndex
     } else {
-        if let peerId {
-            if peerId.namespace == .max {
-                colorIndex = -1
-            } else {
-                colorIndex = abs(Int(clamping: peerId.id._internalGetInt64Value()))
-            }
-        } else {
-            colorIndex = -1
-        }
+        // Named synthetic profiles use the same gradient palette as real peers.
+        colorIndex = avatarPlaceholderColorIndex(id: peerId?.id._internalGetInt64Value(), emptyNamespace: peerId?.namespace == .max)
     }
     
     let colors: [UIColor]

@@ -28,6 +28,7 @@ public struct LocalDemoMessage: Codable, Equatable {
     // identifiers used for local-peer routing or Telegram send operations.
     public var importedPeer: Int64?
     public var importedMessage: Int32?
+    public var lightweightMedia: Bool?
 }
 public struct LocalDemoGift: Codable, Equatable {
     public var id = UUID()
@@ -188,6 +189,28 @@ public struct LocalDemoChat: Codable, Equatable {
         if let slug = gift.slug, let index = values.firstIndex(where: { $0.slug == slug }) { values[index] = gift }
         else if values.count < 200 { values.append(gift) }
         gifts = values
+    }
+    public mutating func appendImportedMessages(_ values: [LocalDemoMessage]) throws {
+        func key(_ value: LocalDemoMessage) -> String? {
+            guard let peer = value.importedPeer, let message = value.importedMessage else { return nil }
+            return "\(peer):\(message)"
+        }
+        var known: [String: UUID] = [:]
+        for value in messages { if let key = key(value) { known[key] = value.id } }
+        var replacements: [UUID: UUID] = [:]
+        for value in values { if let key = key(value), let old = known[key] { replacements[value.id] = old } }
+        var next = messages
+        for original in values {
+            var value = original
+            if let key = key(value) {
+                guard known[key] == nil else { continue }
+                known[key] = value.id
+            }
+            if let reply = value.replyTo, let canonical = replacements[reply] { value.replyTo = canonical }
+            next.append(value)
+        }
+        guard next.count <= 5000 else { throw CocoaError(.fileWriteOutOfSpace) }
+        messages = next.sorted { $0.date < $1.date }
     }
     public var title: String { [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " ") }
 }

@@ -22,7 +22,12 @@ private final class LocalProfileActions {
     let request = MetaDisposable()
     let catalogRequest = MetaDisposable()
     var importer: LocalChatProfileImport?
-    deinit { request.dispose(); catalogRequest.dispose() }
+    var historyImporter: LocalChatHistoryImport?
+    let avatarRequest = MetaDisposable()
+    var avatarLoading = false
+    var importPercent = 0
+    var importProgress = LocalProfileImportProgress(includePublications: false)
+    deinit { request.dispose(); catalogRequest.dispose(); avatarRequest.dispose(); historyImporter?.cancel() }
     var changed: (Int32, String) -> Void = { _, _ in }
     var action: (Int32) -> Void = { _ in }
     init(context: AccountContext, store: LocalDemoStore) { self.context = context; self.store = store }
@@ -76,6 +81,7 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
     let draft = Atomic(value: chat)
     let value = ValuePromise(chat, ignoreRepeated: true)
     let importStatus = ValuePromise("", ignoreRepeated: true)
+    let importBusy = ValuePromise(false, ignoreRepeated: true)
     weak var controller: ItemListController?
     var picker: LocalChatAssetPicker?
     let includePublications = chat.publicationCopyConsentVersion == LocalChatCreationConsent.version
@@ -138,26 +144,67 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
         case 16:
             change { $0.wallpaperData = nil; $0.wallpaperImage = nil }
         case 17:
-            guard actions.importer == nil else { return }
+            guard actions.importer == nil, actions.historyImporter == nil, !actions.avatarLoading else { return }
             guard let username = LocalProfileInput.username(draft.with({ $0.username })) else {
                 controller.present(textAlertController(context: context, title: nil, text: ru ? "Введите username человека или ссылку t.me в поле Username." : "Enter a person's username or t.me link in the Username field.", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root)); return
             }
             importStatus.set(ru ? "Загрузка публичного профиля…" : "Loading public profile…")
             let importer = LocalChatProfileImport(context: context, store: store, keepFile: { files.tokens.append($0) }); actions.importer = importer
+            importer.progressUpdated = { [weak actions] progress, stage in
+                let percent = progress.percent
+                actions?.importProgress = progress; actions?.importPercent = percent
+                importStatus.set((ru ? "Импорт профиля: \(percent)% · " : "Profile import: \(percent)% · ") + stage + (ru ? "\nПроцент по завершённым этапам, не по объёму данных." : "\nPercentage of completed stages, not data size."))
+            }
+            importBusy.set(true)
             importer.start(username: username, includePublications: includePublications) { [weak controller, weak actions] profile, avatar, partial, avatarDone in
                 guard controller != nil, let actions else { return }
                 actions.importer = nil
+                importBusy.set(actions.historyImporter != nil || actions.avatarLoading)
                 guard var profile else { importStatus.set(ru ? "Профиль недоступен. Проверьте username и соединение." : "Profile unavailable. Check the username and connection."); return }
                 if let avatar {
                     guard let token = try? store.importFile(avatar, ext: "jpg", reserve: true) else { showError(); importStatus.set(ru ? "Не удалось сохранить фото" : "Could not save photo"); return }
                     files.tokens.append(token); profile.avatar = token
                 } else if !avatarDone { profile.avatar = draft.with { $0.avatar } }
                 change { $0.applyPublicProfile(profile) }
+                if !partial { actions.importProgress.complete(.save); actions.importPercent = actions.importProgress.percent }
                 var result = partial ? (ru ? "Профиль скопирован не полностью; можно повторить импорт." : "Profile partially copied; you can retry the import.") : (ru ? "Профиль скопирован. Нажмите «Готово», чтобы сохранить." : "Profile copied. Tap Done to save changes.")
                 if let report = profile.publicationImportReport { result += "\n" + report.summary(russian: ru) }
                 else { result += "\n" + (ru ? "Публикации не запрашивались: условия копирования не подтверждены." : "Publications were not requested: copying terms have not been confirmed.") }
-                importStatus.set(result)
+                importStatus.set((ru ? "Импорт профиля: \(actions.importPercent)%\n" : "Profile import: \(actions.importPercent)%\n") + result)
             }
+        case 22:
+            guard create, actions.importer == nil, actions.historyImporter == nil, !actions.avatarLoading else { return }
+            let destination = LocalChatHistoryDestination(store: store, snapshot: { draft.with { $0 } }, transfersReservations: true, save: { values, tokens in
+                var next = draft.with { $0 }
+                try next.appendImportedMessages(values)
+                guard try JSONEncoder().encode(next).count <= 16 * 1024 * 1024 else { throw CocoaError(.fileWriteOutOfSpace) }
+                files.tokens.append(contentsOf: tokens)
+                change { $0 = next }
+            })
+            localChatImportHistory(context: context, destination: destination, controller: controller, activeChanged: { [weak actions] importer in
+                guard let actions else { return }
+                actions.historyImporter = importer
+                if let importer { importer.changed = { importStatus.set($0) } }
+                importBusy.set(importer != nil || actions.importer != nil || actions.avatarLoading)
+            }, sourceSelected: { [weak actions] peer in
+                guard let actions, case let .user(user) = peer else { return }
+                change { chat in
+                    if chat.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        chat.firstName = user.firstName ?? ""; chat.lastName = user.lastName ?? ""
+                        chat.username = user.addressName ?? ""; chat.displayId = String(user.id.id._internalGetInt64Value())
+                    }
+                }
+                guard draft.with({ $0.avatar == nil }) else { return }
+                actions.avatarLoading = true; importBusy.set(true)
+                actions.avatarRequest.set(localChatImportAvatar(context: context, user: user).start(next: { [weak actions] url in
+                    guard let actions else { return }
+                    if let url, draft.with({ $0.avatar == nil }), let token = try? store.importFile(url, ext: "jpg", reserve: true) {
+                        files.tokens.append(token); change { $0.avatar = token }
+                    }
+                    actions.avatarLoading = false
+                    importBusy.set(actions.importer != nil || actions.historyImporter != nil)
+                }))
+            })
         case 18:
             controller.push(localChatGiftPicker(context: context, store: store, selected: { gift in change { $0.addGift(gift) } }))
         case 20:
@@ -189,9 +236,9 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
         default: break
         }
     }
-    let signal = combineLatest(context.sharedContext.presentationData, value.get(), importStatus.get()) |> map { data, chat, status -> (ItemListControllerState, (ItemListNodeState, LocalProfileActions)) in
+    let signal = combineLatest(context.sharedContext.presentationData, value.get(), importStatus.get(), importBusy.get()) |> map { data, chat, status, busy -> (ItemListControllerState, (ItemListNodeState, LocalProfileActions)) in
         let ru = data.strings.baseLanguageCode.hasPrefix("ru")
-        let done = ItemListNavigationButton(content: .text(create ? (ru ? "Создать" : "Create") : data.strings.Common_Done), style: .bold, enabled: actions.importer == nil && (chat.username.isEmpty || LocalProfileInput.username(chat.username) != nil) && !chat.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action: {
+        let done = ItemListNavigationButton(content: .text(create ? (ru ? "Создать" : "Create") : data.strings.Common_Done), style: .bold, enabled: !busy && (chat.username.isEmpty || LocalProfileInput.username(chat.username) != nil) && !chat.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, action: {
             do {
                 var saved = false
                 try store.update { chats in
@@ -203,7 +250,8 @@ private func localProfileEditor(context: AccountContext, store: LocalDemoStore, 
             }
             catch { controller?.present(textAlertController(context: context, title: nil, text: ru ? "Не удалось сохранить переписку" : "Could not save chat", actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]), in: .window(.root)) }
         })
-        let entries: [LocalProfileEntry] = [.header(chat, true), .text(1, ru ? "Профиль и сообщения хранятся только на этом устройстве." : "The profile and messages stay on this device."), .field(2, "Username", chat.username, false), .field(3, ru ? "ID" : "ID", chat.displayId, false), .field(4, ru ? "Описание" : "About", chat.bio, true), .field(5, ru ? "Статус" : "Status", chat.status, false), .toggle(6, ru ? "В сети" : "Online", chat.online == true), .toggle(7, ru ? "Premium" : "Premium", chat.premium == true), .toggle(8, ru ? "Значок верификации" : "Verified Badge", chat.verified == true), .action(11, ru ? "Emoji-статус" : "Emoji Status", chat.emojiStatusId == nil ? "" : "✓"), .action(12, ru ? "Фон переписки" : "Chat Wallpaper", ""), .action(13, ru ? "Цвет профиля" : "Profile Color", ""), .action(14, ru ? "Последнее посещение" : "Last Seen", chat.lastSeen.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short) } ?? ""), .action(15, ru ? "Фон из галереи" : "Wallpaper from Photos", ""), .action(16, ru ? "Сбросить фон" : "Reset Wallpaper", ""), .action(17, ru ? "Импортировать профиль по username" : "Import Profile by Username", ""), .action(18, ru ? "Добавить подарок" : "Add Gift", "\(chat.gifts?.count ?? 0)"), .text(19, status.isEmpty ? (ru ? "Импорт получает только публичные данные. ID сохраняется как подпись профиля; сообщения остаются на устройстве." : "Import reads public data only. ID is display metadata; messages stay on this device.") : status), .action(20, ru ? "Предварительный просмотр" : "Preview", ""), .toggle(21, ru ? "Уведомления о сообщениях по таймеру" : "Timer Message Notifications", chat.notificationsEnabled == true)] .sorted()
+        var entries: [LocalProfileEntry] = [.header(chat, true), .text(1, ru ? "Профиль и сообщения хранятся только на этом устройстве." : "The profile and messages stay on this device."), .field(2, "Username", chat.username, false), .field(3, ru ? "ID" : "ID", chat.displayId, false), .field(4, ru ? "Описание" : "About", chat.bio, true), .field(5, ru ? "Статус" : "Status", chat.status, false), .toggle(6, ru ? "В сети" : "Online", chat.online == true), .toggle(7, ru ? "Premium" : "Premium", chat.premium == true), .toggle(8, ru ? "Значок верификации" : "Verified Badge", chat.verified == true), .action(11, ru ? "Emoji-статус" : "Emoji Status", chat.emojiStatusId == nil ? "" : "✓"), .action(12, ru ? "Фон переписки" : "Chat Wallpaper", ""), .action(13, ru ? "Цвет профиля" : "Profile Color", ""), .action(14, ru ? "Последнее посещение" : "Last Seen", chat.lastSeen.map { DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short) } ?? ""), .action(15, ru ? "Фон из галереи" : "Wallpaper from Photos", ""), .action(16, ru ? "Сбросить фон" : "Reset Wallpaper", ""), .action(17, ru ? "Импортировать профиль по username" : "Import Profile by Username", ""), .action(18, ru ? "Добавить подарок" : "Add Gift", "\(chat.gifts?.count ?? 0)"), .text(19, status.isEmpty ? (ru ? "Импорт получает только публичные данные. ID сохраняется как подпись профиля; сообщения остаются на устройстве." : "Import reads public data only. ID is display metadata; messages stay on this device.") : status), .action(20, ru ? "Предварительный просмотр" : "Preview", ""), .toggle(21, ru ? "Уведомления о сообщениях по таймеру" : "Timer Message Notifications", chat.notificationsEnabled == true)] .sorted()
+        if create { entries.append(.action(22, ru ? "Импортировать переписку" : "Import Conversation", chat.messages.isEmpty ? "" : "\(chat.messages.count)")); entries.sort() }
         return (ItemListControllerState(presentationData: ItemListPresentationData(data), title: .text(create ? (ru ? "Новая переписка" : "New Conversation") : (ru ? "Редактировать профиль" : "Edit Profile")), leftNavigationButton: nil, rightNavigationButton: done, backNavigationButton: ItemListBackButton(title: data.strings.Common_Back)), (ItemListNodeState(presentationData: ItemListPresentationData(data), entries: entries, style: .blocks), actions))
     }
     let result = ItemListController(context: context, state: signal)

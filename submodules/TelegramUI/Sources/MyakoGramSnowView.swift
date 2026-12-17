@@ -2,12 +2,21 @@ import Foundation
 import UIKit
 import TelegramUIPreferences
 
+func myakoGramSnowRegion(bounds: CGRect, fullWidth: Bool, topInset: CGFloat) -> CGRect {
+    guard !bounds.isEmpty else { return .zero }
+    if fullWidth { return bounds }
+    let width = min(max(0, bounds.width - 24), 220)
+    let height = min(bounds.height, max(96, topInset + 66))
+    return CGRect(x: bounds.midX - width / 2, y: bounds.minY, width: width, height: height)
+}
+
 // Decorative, touch-transparent particles. No timers, network or background work.
 final class MyakoGramSnowView: UIView {
     private var flakes: [CALayer] = []
     private var observers: [NSObjectProtocol] = []
     private var configuration = MyakoGramSnowSettings()
     private var animationBounds = CGRect.zero
+    private var animationTopInset: CGFloat = -1
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false; accessibilityElementsHidden = true; clipsToBounds = true
@@ -24,7 +33,7 @@ final class MyakoGramSnowView: UIView {
     }
     override func layoutSubviews() {
         super.layoutSubviews()
-        if animationBounds.size != bounds.size {
+        if animationBounds.size != bounds.size || animationTopInset != safeAreaInsets.top {
             rebuild(active: UIApplication.shared.applicationState == .active)
         }
     }
@@ -34,6 +43,7 @@ final class MyakoGramSnowView: UIView {
         for flake in flakes { flake.removeAllAnimations(); flake.removeFromSuperlayer() }
         flakes.removeAll()
         animationBounds = bounds
+        animationTopInset = safeAreaInsets.top
         defer { CATransaction.commit() }
         guard configuration.enabled, configuration.effectiveCount > 0, active, !bounds.isEmpty, !UIAccessibility.isReduceMotionEnabled else { return }
         let image = UIGraphicsImageRenderer(size: CGSize(width: 20, height: 20)).image { output in
@@ -48,7 +58,7 @@ final class MyakoGramSnowView: UIView {
             }
         }
         let quantity = ProcessInfo.processInfo.isLowPowerModeEnabled ? min(25, configuration.effectiveCount) : configuration.effectiveCount
-        let region = configuration.fullWidth ? bounds : CGRect(x: bounds.minX + bounds.width * 0.64, y: bounds.minY, width: bounds.width * 0.36, height: bounds.height)
+        let region = myakoGramSnowRegion(bounds: bounds, fullWidth: configuration.fullWidth, topInset: safeAreaInsets.top)
         let clock = CACurrentMediaTime()
         for index in 0..<quantity {
             let flake = CALayer()
@@ -61,18 +71,22 @@ final class MyakoGramSnowView: UIView {
             let column = (CGFloat(index) + CGFloat.random(in: 0.1...0.9)) / CGFloat(quantity)
             let x = region.minX + region.width * column
             let drift = CGFloat.random(in: -8...8)
-            let duration = Double((bounds.height + 40) / (index.isMultiple(of: 2) ? 42 : 64))
+            let duration = Double((region.height + 40) / (index.isMultiple(of: 2) ? 42 : 64))
             flake.position = CGPoint(x: x, y: -20)
             layer.addSublayer(flake)
             flakes.append(flake)
             let falling = CABasicAnimation(keyPath: "position")
-            falling.fromValue = NSValue(cgPoint: CGPoint(x: x, y: bounds.minY - 20))
-            falling.toValue = NSValue(cgPoint: CGPoint(x: min(region.maxX, max(region.minX, x + drift)), y: bounds.maxY + 20))
+            falling.fromValue = NSValue(cgPoint: CGPoint(x: x, y: region.minY - 20))
+            falling.toValue = NSValue(cgPoint: CGPoint(x: min(region.maxX, max(region.minX, x + drift)), y: region.maxY + 20))
             falling.duration = duration
             falling.repeatCount = .infinity
             falling.timingFunction = CAMediaTimingFunction(name: .linear)
             falling.beginTime = flake.convertTime(clock, from: nil) - Double.random(in: 0..<duration)
             flake.add(falling, forKey: "fall")
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0, 1, 1, 0]; fade.keyTimes = [0, 0.12, 0.8, 1]
+            fade.duration = duration; fade.repeatCount = .infinity; fade.beginTime = falling.beginTime
+            flake.add(fade, forKey: "fade")
             let turning = CABasicAnimation(keyPath: "transform.rotation.z")
             turning.fromValue = Double.random(in: 0...Double.pi * 2)
             turning.byValue = index.isMultiple(of: 2) ? Double.pi * 2 : -Double.pi * 2
