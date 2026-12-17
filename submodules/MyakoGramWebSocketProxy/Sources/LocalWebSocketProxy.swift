@@ -675,7 +675,7 @@ private final class LocalWebSocketBridge {
                 self.relayInit = try Handshake.generateRelayInit(protoTag: handshake.protoTag, dcIdx: handshake.isMedia ? -dc : dc)
                 self.crypto = try Handshake.buildCryptoCtx(clientDecPrekeyIv: handshake.clientDecPrekeyIv, secret: self.secret, relayInit: self.relayInit)
                 let proto = handshake.protoTag == ProtocolConstants.protoTagAbridged ? ProtocolConstants.protoAbridgedInt : (handshake.protoTag == ProtocolConstants.protoTagIntermediate ? ProtocolConstants.protoIntermediateInt : ProtocolConstants.protoPaddedIntermediateInt)
-                self.splitter = try MsgSplitter(relayInit: self.relayInit, proto: proto)
+                self.splitter = MsgSplitter(proto: proto)
                 self.connectNextRoute()
             } catch { self.record(.cryptoFailed); self.close(failure: .crypto) }
         }
@@ -797,7 +797,9 @@ private final class LocalWebSocketBridge {
             do {
                 // Only transport obfuscation is translated. Telegram message and
                 // call E2E ciphertext is neither decrypted nor inspected here.
-                let packets = try splitter.split(crypto.tgEnc.update(crypto.cltDec.update(data)))
+                let plain = try crypto.cltDec.update(data)
+                let relay = try crypto.tgEnc.update(plain)
+                let packets = try splitter.split(relay, plain: plain)
                 self.sendPackets(packets, index: 0)
             } catch { self.record(.packetRejected); self.close(failure: .packet) }
         }

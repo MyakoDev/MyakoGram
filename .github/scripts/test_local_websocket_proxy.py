@@ -70,6 +70,49 @@ let translated = try crypto.tgEnc.update(crypto.cltDec.update(clientCiphertext))
 let first = try splitter.split(Data(translated.prefix(3)))
 let rest = try splitter.split(Data(translated.dropFirst(3)))
 assert(first.isEmpty && rest.count == 2 && rest.map { $0.count } == [8,8])
+let efficientSplitter = MsgSplitter(proto: ProtocolConstants.protoPaddedIntermediateInt)
+let efficientFirst = try efficientSplitter.split(Data(translated.prefix(3)), plain: Data(plain.prefix(3)))
+let efficientRest = try efficientSplitter.split(Data(translated.dropFirst(3)), plain: Data(plain.dropFirst(3)))
+assert(efficientFirst == first && efficientRest == rest)
+do { _ = try efficientSplitter.split(Data([0]), plain: Data()); fatalError("Mismatched plaintext accepted") } catch LocalProxyProtocolError.invalidPacket { }
+do { _ = try efficientSplitter.split(Data([0])); fatalError("Decoder mode changed") } catch LocalProxyProtocolError.invalidPacket { }
+do { _ = try splitter.split(Data([0]), plain: Data([0])); fatalError("Legacy decoder mode changed") } catch LocalProxyProtocolError.invalidPacket { }
+for proto in [ProtocolConstants.protoAbridgedInt, ProtocolConstants.protoIntermediateInt, ProtocolConstants.protoPaddedIntermediateInt] {
+    let initData = try Handshake.generateRelayInit(protoTag: ProtocolConstants.protoTagSecure, dcIdx: 4)
+    let legacy = try MsgSplitter(relayInit: initData, proto: proto)
+    let efficient = MsgSplitter(proto: proto)
+    let enc = try AesCtr(key: initData.subdata(in: 8..<40), iv: initData.subdata(in: 40..<56))
+    _ = try enc.update(ProtocolConstants.zero64)
+    var transport = Data()
+    var lengths: [Int] = []
+    for length in [4, 16, 512, 4096, 32768, 262144] {
+        var frame = Data()
+        if proto == ProtocolConstants.protoAbridgedInt {
+            let words = length / 4
+            if words < 127 { frame.append(UInt8(words)) }
+            else { frame.append(contentsOf: [0x7f, UInt8(words & 255), UInt8((words >> 8) & 255), UInt8((words >> 16) & 255)]) }
+        } else {
+            frame.append(contentsOf: [UInt8(length & 255), UInt8((length >> 8) & 255), UInt8((length >> 16) & 255), 0])
+        }
+        frame.append(Data(repeating: 0x5c, count: length))
+        transport.append(frame)
+        lengths.append(frame.count)
+    }
+    let encryptedTransport = try enc.update(transport)
+    var before: [Data] = [], after: [Data] = []
+    let fragments = [1, 2, 3, 7, 63, 1024, 32768, 65536]
+    var offset = 0, fragment = 0
+    while offset < transport.count {
+        let end = min(transport.count, offset + fragments[fragment % fragments.count])
+        let part = encryptedTransport.subdata(in: offset..<end)
+        before.append(contentsOf: try legacy.split(part))
+        after.append(contentsOf: try efficient.split(part, plain: transport.subdata(in: offset..<end)))
+        offset = end; fragment += 1
+    }
+    assert(before == after && after.map { $0.count } == lengths)
+    assert(after.reduce(Data(), +) == encryptedTransport)
+    assert(legacy.flush().isEmpty && efficient.flush().isEmpty)
+}
 // Verify both translated directions against independent client/server CTRs.
 let serverDecryptor = try AesCtr(key: relay.subdata(in: 8..<40), iv: relay.subdata(in: 40..<56))
 let serverHeader = try serverDecryptor.update(relay)

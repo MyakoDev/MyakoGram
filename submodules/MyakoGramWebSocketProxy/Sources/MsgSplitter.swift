@@ -4,27 +4,53 @@ import Foundation
 
 /// Splits TCP stream into MTProto transport packets for one-WS-frame-per-packet sends.
 public final class MsgSplitter {
-    private let dec: AesCtr
+    private let dec: AesCtr?
     private var cipherBuf = Data()
     private var plainBuf = Data()
     private var disabled = false
     private let proto: UInt32
 
+    /// The bridge already has transport plaintext after client CTR translation.
+    /// Reuse it for framing instead of decrypting the relay ciphertext again.
+    public init(proto: UInt32) {
+        self.proto = proto
+        self.dec = nil
+    }
+
     public init(relayInit: Data, proto: UInt32) throws {
         self.proto = proto
         let key = relayInit.subdata(in: 8..<40)
         let iv = relayInit.subdata(in: 40..<56)
-        self.dec = try AesCtr.create(key: key, iv: iv)
-        _ = try self.dec.update(ProtocolConstants.zero64)
+        let dec = try AesCtr.create(key: key, iv: iv)
+        _ = try dec.update(ProtocolConstants.zero64)
+        self.dec = dec
     }
 
     public func split(_ chunk: Data) throws -> [Data] {
         if chunk.isEmpty { return [] }
+        guard let dec else { throw LocalProxyProtocolError.invalidPacket }
+        try validate(chunk, plainCount: chunk.count)
+        return try append(chunk, plain: dec.update(chunk))
+    }
+
+    public func split(_ chunk: Data, plain: Data) throws -> [Data] {
+        // Never mix externally supplied plaintext with an independently advanced
+        // CTR decoder. Each splitter uses one mode for its entire lifetime.
+        guard self.dec == nil else { throw LocalProxyProtocolError.invalidPacket }
+        return try append(chunk, plain: plain)
+    }
+
+    private func validate(_ chunk: Data, plainCount: Int) throws {
+        guard chunk.count == plainCount else { throw LocalProxyProtocolError.invalidPacket }
+        if chunk.isEmpty { return }
         if disabled { throw LocalProxyProtocolError.invalidPacket }
         guard cipherBuf.count + chunk.count <= ProtocolConstants.maximumBufferedBytes else { throw LocalProxyProtocolError.invalidPacket }
+    }
 
+    private func append(_ chunk: Data, plain: Data) throws -> [Data] {
+        try validate(chunk, plainCount: plain.count)
+        if chunk.isEmpty { return [] }
         cipherBuf.append(chunk)
-        let plain = try dec.update(chunk)
         plainBuf.append(plain)
 
         var parts: [Data] = []
