@@ -108,9 +108,12 @@ invalid.backgroundOpacity = .infinity; invalid.backgroundDimming = -12
 let clean = invalid.normalized
 assert(clean.backgroundFile == nil && clean.interfaceFont == "system" && clean.messageFont == "monocraft")
 assert(clean.backgroundOpacity == 1 && clean.backgroundDimming == 0)
-invalid.fonts.append(value.fonts[0]); assert(invalid.normalized.fonts.count == 1)
+invalid.fonts.append(value.fonts[0])
+assert(invalid.normalized.fonts == value.fonts, "A duplicate must preserve one valid font")
 invalid.fonts[0] = MyakoGramImportedFont(id: id, fileName: "../outside.ttf", name: "Bad", postScriptName: "Bad")
-assert(invalid.normalized.fonts.isEmpty)
+assert(invalid.normalized.fonts == value.fonts, "An invalid entry must not shadow a later valid entry")
+invalid.fonts.removeLast()
+assert(invalid.normalized.fonts.isEmpty, "An invalid font path must be rejected")
 var many = MyakoGramAppearanceSettings()
 for _ in 0..<12 { let id = UUID().uuidString; many.fonts.append(MyakoGramImportedFont(id: id, fileName: id + ".otf", name: "Font", postScriptName: id)) }
 assert(many.normalized.fonts.count == 8)
