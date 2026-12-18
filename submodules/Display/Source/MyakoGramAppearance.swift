@@ -14,16 +14,38 @@ public struct MyakoGramAppearanceSettings: Codable, Equatable {
     public var backgroundFile: String?
     public var backgroundOpacity: Double = 1.0
     public var backgroundDimming: Double = 0.25
+    public var backgroundBlur: Double = 0.45
+    public var useBackgroundInChats = false
     public var interfaceFont = "system"
     public var messageFont = "system"
     public var fonts: [MyakoGramImportedFont] = []
     public init() {}
 
+    private enum CodingKeys: String, CodingKey {
+        case backgroundFile, backgroundOpacity, backgroundDimming, backgroundBlur, useBackgroundInChats
+        case interfaceFont, messageFont, fonts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        backgroundFile = try container.decodeIfPresent(String.self, forKey: .backgroundFile)
+        backgroundOpacity = try container.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 1
+        // Retained for old saved settings; the background now uses blur, not dimming.
+        backgroundDimming = try container.decodeIfPresent(Double.self, forKey: .backgroundDimming) ?? 0.25
+        backgroundBlur = try container.decodeIfPresent(Double.self, forKey: .backgroundBlur) ?? 0.45
+        useBackgroundInChats = try container.decodeIfPresent(Bool.self, forKey: .useBackgroundInChats) ?? false
+        interfaceFont = try container.decodeIfPresent(String.self, forKey: .interfaceFont) ?? "system"
+        messageFont = try container.decodeIfPresent(String.self, forKey: .messageFont) ?? "system"
+        fonts = try container.decodeIfPresent([MyakoGramImportedFont].self, forKey: .fonts) ?? []
+    }
+
     public var normalized: Self {
         var result = self
         result.backgroundOpacity = backgroundOpacity.isFinite ? min(1, max(0, backgroundOpacity)) : 1
         result.backgroundDimming = backgroundDimming.isFinite ? min(0.85, max(0, backgroundDimming)) : 0.25
+        result.backgroundBlur = backgroundBlur.isFinite ? min(1, max(0, backgroundBlur)) : 0.45
         if let file = result.backgroundFile, !Self.validFile(file, extensions: ["jpg"]) { result.backgroundFile = nil }
+        if result.backgroundFile == nil { result.useBackgroundInChats = false }
         var seen = Set<String>()
         result.fonts = Array(fonts.filter { font in
             UUID(uuidString: font.id) != nil && Self.validFile(font.fileName, extensions: ["ttf", "otf"]) &&
@@ -97,7 +119,7 @@ public final class MyakoGramAppearance {
 
     public func resetBackground() {
         let previous = backgroundURL
-        update { $0.backgroundFile = nil; $0.backgroundOpacity = 1; $0.backgroundDimming = 0.25 }
+        update { $0.backgroundFile = nil; $0.backgroundOpacity = 1; $0.backgroundDimming = 0.25; $0.backgroundBlur = 0.45; $0.useBackgroundInChats = false }
         if let previous { try? FileManager.default.removeItem(at: previous) }
     }
 

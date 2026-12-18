@@ -6276,6 +6276,16 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         let accountManager = context.sharedContext.accountManager
         let currentChatTheme = Atomic<(ChatTheme?, Bool)?>(value: nil)
+        let sharedChatWallpaper: Signal<TelegramWallpaper?, NoError>
+        if case .standard(.default) = self.presentationInterfaceState.mode, self.forcedTheme == nil, self.forcedWallpaper == nil,
+           case let .peer(peerId) = self.chatLocation, peerId.namespace == Namespaces.Peer.CloudUser, peerId != context.account.peerId {
+            sharedChatWallpaper = context.sharedContext.presentationData
+            |> mapToSignal { data in
+                return myakoGramSharedChatWallpaper(context: context, settings: MyakoGramAppearance.shared.settings, baseColor: data.theme.chatList.backgroundColor)
+            }
+        } else {
+            sharedChatWallpaper = .single(nil)
+        }
         self.presentationDataDisposable = combineLatest(
             queue: Queue.mainQueue(),
             context.sharedContext.presentationData,
@@ -6283,8 +6293,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             context.engine.themes.getChatThemes(accountManager: accountManager, onlyCached: true),
             chatTheme,
             self.chatThemeAndDarkAppearancePreviewPromise.get(),
-            chatWallpaper
-        ).startStrict(next: { [weak self] presentationData, themeSettings, chatThemes, chatTheme, chatThemeAndDarkAppearance, chatWallpaper in
+            chatWallpaper,
+            sharedChatWallpaper
+        ).startStrict(next: { [weak self] presentationData, themeSettings, chatThemes, chatTheme, chatThemeAndDarkAppearance, chatWallpaper, sharedChatWallpaper in
             if let strongSelf = self {
                 let (chatThemePreview, darkAppearancePreview) = chatThemeAndDarkAppearance
                 
@@ -6440,6 +6451,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 
                 if let forcedWallpaper = strongSelf.forcedWallpaper {
                     presentationData = presentationData.withUpdated(chatWallpaper: forcedWallpaper)
+                } else if let sharedChatWallpaper, chatThemePreview == nil {
+                    presentationData = presentationData.withUpdated(chatWallpaper: sharedChatWallpaper)
                 } else if let chatWallpaper {
                     presentationData = presentationData.withUpdated(chatWallpaper: chatWallpaper)
                 }

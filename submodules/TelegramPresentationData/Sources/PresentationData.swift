@@ -863,7 +863,10 @@ public func updatedPresentationData(accountManager: AccountManager<TelegramAccou
         // settings changes, using the normal presentation-data update pipeline.
         var theme = data.theme.withUpdated(referenceTheme: data.theme.referenceTheme)
         if appearance.backgroundFile != nil {
-            theme = theme.withUpdated(chatList: theme.chatList.withUpdated(itemBackgroundColor: .clear))
+            theme = theme.withUpdated(chatList: theme.chatList.withUpdated(
+                itemBackgroundColor: theme.chatList.itemBackgroundColor.withAlphaComponent(0.28),
+                pinnedItemBackgroundColor: theme.chatList.pinnedItemBackgroundColor.withAlphaComponent(0.4)
+            ))
         }
         return data.withUpdated(theme: theme)
     }

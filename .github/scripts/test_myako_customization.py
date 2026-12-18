@@ -33,7 +33,7 @@ infix operator |> : AdditionPrecedence
 func |> <T>(left: MockSignal<T>, right: (MockSignal<T>) -> MockSignal<T>) -> MockSignal<T> { return right(left) }
 func deliverOnMainQueue<T>(_ value: MockSignal<T>) -> MockSignal<T> { return value }
 final class AtomicValue { func with<T>(_ f: (PresentationData) -> T) -> T { return f(PresentationData()) } }
-final class SharedContext { let currentPresentationData = AtomicValue(); let presentationData = MockSignal<PresentationData>() }
+final class SharedContext { let currentPresentationData = AtomicValue(); let presentationData = MockSignal<PresentationData>(); let accountManager = AccountManager() }
 final class AccountContext { let sharedContext = SharedContext() }
 struct LanguageComponent { var languageCode = "ru" }
 final class PresentationStrings { var primaryComponent = LanguageComponent(); var baseLanguageCode = "ru" }
@@ -65,8 +65,30 @@ class ViewController: UIViewController {
     func navigationLayout(layout: ContainerViewLayout) -> (navigationFrame: CGRect, unused: Bool) { return (.zero, false) }
 }
 final class NavigationController: UINavigationController { func pushViewController(_ value: ViewController) { super.pushViewController(value, animated: true) } }
+// Account/media/signal wrappers for the complete device-local wallpaper adapter.
+enum NoError {}
+final class ActionDisposable: Disposable { init(action: @escaping () -> Void) {}; func dispose() {} }
+final class Subscriber<Value, Failure> { func putNext(_ value: Value) {}; func putCompletion() {} }
+final class Signal<Value, Failure> {
+    init(_ generator: @escaping (Subscriber<Value, Failure>) -> Disposable) {}
+    static func single(_ value: Value) -> Signal<Value, Failure> { return Signal { _ in MockDisposable() } }
+}
+final class AccountManager { let mediaBox = MediaBox() }
+final class MediaBox {
+    func completedResourcePath(_ resource: LocalFileMediaResource) -> String? { return nil }
+    func storeResourceData(_ id: Int64, data: Data, synchronous: Bool = false) {}
+}
+struct LocalFileMediaResource { let id: Int64; init(fileId: Int64, size: Int64? = nil, isSecretRelated: Bool = false) { id = fileId } }
+struct PixelDimensions { let width: Int32; let height: Int32 }
+struct WallpaperSettings {}
+struct TelegramMediaImageRepresentation {
+    init(dimensions: PixelDimensions, resource: LocalFileMediaResource, progressiveSizes: [Int32], immediateThumbnailData: Data?, hasVideo: Bool = false, isPersonal: Bool = false) {}
+}
+enum TelegramWallpaper { case image([TelegramMediaImageRepresentation], WallpaperSettings) }
 '''
-    return stubs + source
+    adapter = (ROOT / "submodules/TelegramUI/Sources/MyakoGramSharedChatWallpaper.swift").read_text(encoding="utf-8")
+    adapter = "\n".join(line for line in adapter.splitlines() if not line.startswith("import "))
+    return stubs + source + "\n" + adapter
 
 
 class AssetTests(unittest.TestCase):
@@ -96,18 +118,33 @@ class NativeTests(unittest.TestCase):
         checks = r'''
 var value = MyakoGramAppearanceSettings()
 assert(value.interfaceFont == "system" && value.messageFont == "system" && value.backgroundFile == nil)
+assert(value.backgroundBlur == 0.45 && !value.useBackgroundInChats)
 let id = UUID().uuidString
 value.fonts = [MyakoGramImportedFont(id: id, fileName: id + ".ttf", name: "Pixel", postScriptName: "SyntheticPixel")]
 value.interfaceFont = id; value.messageFont = "monocraft"; value.backgroundFile = id + ".jpg"
+value.backgroundBlur = 0.8; value.useBackgroundInChats = true
 let saved = try JSONEncoder().encode(value)
 let restored = try JSONDecoder().decode(MyakoGramAppearanceSettings.self, from: saved)
 assert(restored == value)
+// Version 1 predates blur/shared-photo keys: preserve the photo and font choices.
+var legacy = try JSONSerialization.jsonObject(with: saved) as! [String: Any]
+legacy.removeValue(forKey: "backgroundBlur"); legacy.removeValue(forKey: "useBackgroundInChats")
+let legacyData = try JSONSerialization.data(withJSONObject: legacy)
+let migrated = try JSONDecoder().decode(MyakoGramAppearanceSettings.self, from: legacyData).normalized
+assert(migrated.backgroundFile == value.backgroundFile && migrated.fonts == value.fonts)
+assert(migrated.interfaceFont == id && migrated.messageFont == "monocraft" && migrated.backgroundOpacity == value.backgroundOpacity)
+assert(migrated.backgroundBlur == 0.45 && !migrated.useBackgroundInChats)
 var invalid = value
 invalid.backgroundFile = "../" + id + ".jpg"; invalid.interfaceFont = "../../outside.ttf"
 invalid.backgroundOpacity = .infinity; invalid.backgroundDimming = -12
+invalid.backgroundBlur = .nan
 let clean = invalid.normalized
 assert(clean.backgroundFile == nil && clean.interfaceFont == "system" && clean.messageFont == "monocraft")
+assert(!clean.useBackgroundInChats)
 assert(clean.backgroundOpacity == 1 && clean.backgroundDimming == 0)
+assert(clean.backgroundBlur == 0.45)
+invalid.backgroundBlur = -1; assert(invalid.normalized.backgroundBlur == 0)
+invalid.backgroundBlur = 12; assert(invalid.normalized.backgroundBlur == 1)
 invalid.fonts.append(value.fonts[0])
 assert(invalid.normalized.fonts == value.fonts, "A duplicate must preserve one valid font")
 invalid.fonts[0] = MyakoGramImportedFont(id: id, fileName: "../outside.ttf", name: "Bad", postScriptName: "Bad")

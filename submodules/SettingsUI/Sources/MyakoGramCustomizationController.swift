@@ -86,13 +86,13 @@ private final class MyakoGramCustomizationController: ViewController, UITableVie
         table.reloadData()
     }
     func numberOfSections(in tableView: UITableView) -> Int {
-        switch mode { case .root, .effects: return 1; case .background: return 3; case .fonts: return 4 }
+        switch mode { case .root, .effects: return 1; case .background, .fonts: return 4 }
     }
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch mode {
         case .root: return 3
         case .effects: return 1
-        case .background: return section == 0 ? 1 : 2
+        case .background: return section == 0 || section == 2 ? 1 : 2
         case .fonts: return section == 0 ? 1 : (section == 3 ? 3 : choices.count)
         }
     }
@@ -102,6 +102,8 @@ private final class MyakoGramCustomizationController: ViewController, UITableVie
         return nil
     }
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        if mode == .background && section == 1 { return tr("Размытие смягчает детали фотографии. Непрозрачность регулирует видимость фото на фоне текущей темы.", "Blur softens photo details. Opacity controls how much of the photo shows over the current theme.") }
+        if mode == .background && section == 2 { return tr("Это же фото и размытие в личных переписках, только на этом устройстве. После отключения вернутся прежние обои чатов.", "Use the same photo and blur in private conversations on this device only. Turn off to restore previous chat wallpapers.") }
         if mode == .fonts && section == 3 { return tr("TTF и OTF до 5 МБ, до 8 импортированных шрифтов. Предпросмотр не меняет оформление до нажатия «Применить». Для отсутствующих символов используется системная подстановка. Monocraft: SIL OFL 1.1.", "TTF and OTF up to 5 MB; up to 8 imported fonts. Preview does not change appearance until Apply. Missing glyphs use system fallback. Monocraft: SIL OFL 1.1.") }
         return nil
     }
@@ -157,17 +159,27 @@ private final class MyakoGramCustomizationController: ViewController, UITableVie
             if index.section == 1 {
                 let settings = MyakoGramAppearance.shared.settings
                 let slider = UISlider(); slider.tag = index.row
-                slider.minimumValue = 0; slider.maximumValue = index.row == 0 ? 1 : 0.85
-                slider.value = Float(index.row == 0 ? settings.backgroundOpacity : settings.backgroundDimming)
+                slider.minimumValue = 0; slider.maximumValue = 1
+                slider.value = Float(index.row == 0 ? settings.backgroundOpacity : settings.backgroundBlur)
                 slider.isEnabled = settings.backgroundFile != nil
                 slider.addTarget(self, action: #selector(previewSlider(_:)), for: .valueChanged)
                 slider.addTarget(self, action: #selector(saveSlider(_:)), for: [.touchUpInside, .touchUpOutside, .touchCancel])
-                cell.textLabel?.text = index.row == 0 ? tr("Прозрачность", "Opacity") : tr("Затемнение", "Dimming")
+                cell.textLabel?.text = index.row == 0 ? tr("Непрозрачность фото", "Photo Opacity") : tr("Размытие", "Blur")
                 cell.textLabel?.font = Font.regular(14)
                 cell.textLabel?.numberOfLines = 2
                 let control = UIView(frame: CGRect(x: 0, y: 0, width: 160, height: 40))
                 slider.frame = control.bounds; control.addSubview(slider); cell.accessoryView = control
                 cell.selectionStyle = .none
+            } else if index.section == 2 {
+                let settings = MyakoGramAppearance.shared.settings
+                let control = UISwitch()
+                control.isOn = settings.useBackgroundInChats
+                control.isEnabled = settings.backgroundFile != nil
+                control.onTintColor = data.theme.list.itemAccentColor
+                control.addTarget(self, action: #selector(toggleSharedBackground(_:)), for: .valueChanged)
+                cell.textLabel?.text = tr("Единый фон в личных чатах", "Same Background in Private Chats")
+                cell.textLabel?.font = Font.regular(14); cell.textLabel?.numberOfLines = 2
+                cell.accessoryView = control; cell.selectionStyle = .none
             } else {
                 cell.textLabel?.text = index.row == 0 ? tr("Выбрать изображение", "Choose Image") : tr("Вернуть стандартный фон", "Restore Default Background")
                 cell.textLabel?.textColor = index.row == 0 ? data.theme.list.itemAccentColor : .systemRed
@@ -193,7 +205,7 @@ private final class MyakoGramCustomizationController: ViewController, UITableVie
             (navigationController as? NavigationController)?.pushViewController(MyakoGramCustomizationController(context: context, mode: next, openSnow: openSnow))
         case .effects: openSnow()
         case .background:
-            guard index.section == 2 else { return }
+            guard index.section == 3 else { return }
             if index.row == 0 { chooseImage() } else { MyakoGramAppearance.shared.resetBackground(); refresh() }
         case .fonts:
             if index.section == 1 { selectedInterface = choices[index.row].id; refresh() }
@@ -214,10 +226,14 @@ private final class MyakoGramCustomizationController: ViewController, UITableVie
     }
     @objc private func previewSlider(_ slider: UISlider) {
         let settings = MyakoGramAppearance.shared.settings
-        backgroundPreview.preview(opacity: CGFloat(slider.tag == 0 ? Double(slider.value) : settings.backgroundOpacity), dimming: CGFloat(slider.tag == 1 ? Double(slider.value) : settings.backgroundDimming))
+        backgroundPreview.preview(opacity: CGFloat(slider.tag == 0 ? Double(slider.value) : settings.backgroundOpacity), blur: CGFloat(slider.tag == 1 ? Double(slider.value) : settings.backgroundBlur))
     }
     @objc private func saveSlider(_ slider: UISlider) {
-        MyakoGramAppearance.shared.update { if slider.tag == 0 { $0.backgroundOpacity = Double(slider.value) } else { $0.backgroundDimming = Double(slider.value) } }
+        MyakoGramAppearance.shared.update { if slider.tag == 0 { $0.backgroundOpacity = Double(slider.value) } else { $0.backgroundBlur = Double(slider.value) } }
+        refresh()
+    }
+    @objc private func toggleSharedBackground(_ control: UISwitch) {
+        MyakoGramAppearance.shared.update { $0.useBackgroundInChats = control.isOn }
         refresh()
     }
     private func finishImport(_ error: Error?) {
